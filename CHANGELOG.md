@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.675.0 (2026-11-30)
+
+### Fixed
+
+- Redact secrets from the stored output of the `gitleaks` and `trufflehog` plugins, unless `QLTY_INSECURE_DISABLE_SECRET_REDACTION=1` is set (#3043)
+- Install Ruby on macOS when the home directory path is long, which failed with `Failed to run install_name_tool` (#3049)
+
 ## v0.674.0 (2026-11-24)
 
 ### New
