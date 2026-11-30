@@ -49,11 +49,19 @@ impl SourceFetch for DefaultSource {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::config::{Builder, OutputMissing};
 
     #[test]
     fn test_plugin_tomls() {
         let default_source = DefaultSource {};
         let plugin_tomls = default_source.plugin_tomls().unwrap();
         assert!(plugin_tomls.len() > 10);
+    }
+
+    #[test]
+    fn clippy_without_output_is_an_error() {
+        let config = Builder::toml_to_config(DefaultSource {}.toml().unwrap()).unwrap();
+        let clippy = &config.plugins.definitions["clippy"];
+        assert_eq!(clippy.drivers["lint"].output_missing, OutputMissing::Error);
     }
 }

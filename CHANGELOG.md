@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Report clippy as an error, with Cargo's message, when Cargo fails before it compiles anything. Clippy reported `✔ No issues` instead. Runs that passed this way now fail, such as when Cargo can't read `Cargo.lock` or `Cargo.toml`, when `Cargo.lock` is missing or out of date (clippy runs with `--locked`), or when Cargo can't download dependencies. If Cargo can't read a version 4 `Cargo.lock`, `edition = "2024"` or `resolver = "3"`, pin a newer Rust under `[runtimes.enabled]` in `qlty.toml`. If your repository doesn't commit `Cargo.lock`, commit it so clippy can run (#3066)
+
 ## v0.675.0 (2026-11-30)
 
 ### Fixed
