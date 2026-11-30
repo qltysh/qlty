@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.675.0 (2026-11-30)
+
+### Fixed
+
+- Install Ruby 3.3.14 on macOS when the home directory path is long, which failed with `Failed to run install_name_tool` (#3049)
+- Trim whitespace from `QLTY_GITHUB_TOKEN` and from the token given to `qlty auth login --token` (#3047)
+- Keep the saved auth token when Qlty Cloud is unreachable, and clear it only when Qlty Cloud rejects it (#3047)
+- Report a usage error instead of panicking on a command-line argument that isn't valid UTF-8 (#3047)
+
+### Security
+
+- Default the managed Java runtime to Temurin 25.0.5.1+2, which fixes CVE-2026-114938 (#3046)
+- Redact secrets from the stored output of the `gitleaks` and `trufflehog` plugins; set `QLTY_INSECURE_DISABLE_SECRET_REDACTION=1` to keep them for local debugging (#3043)
+- Leave the `origin` URL, which can contain a credential, out of the logged error when Qlty can't read the repository name from it (#3047)
+
 ## v0.674.0 (2026-11-24)
 
 ### New
