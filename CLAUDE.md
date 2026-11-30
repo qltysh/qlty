@@ -22,6 +22,7 @@
 - Use descriptive variable names that clearly express intent
 - Do not add low value comments, let the code speak for itself unless there is something non-obvious
 - Do not remove or modify existing comments unless explicitly asked to
+- When you need something another part of the code already works out, such as which config files a plugin has or where Qlty places them, read the value it produces rather than re-implementing its rules, because nothing fails when a copy drifts from the original
 
 ## Regular expressions
 
