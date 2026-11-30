@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::source_reader::offset_to_location;
 
@@ -17,54 +17,47 @@ struct ClippyIssue {
     message: Option<Message>,
     success: Option<bool>,
     manifest_path: Option<String>,
+    target: Option<CargoTarget>,
+}
 
-    #[serde(skip)]
-    path_prefix: PathBuf,
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct CargoTarget {
+    src_path: Option<String>,
 }
 
 impl ClippyIssue {
     fn from_json(line: &str) -> Self {
-        let mut issue: ClippyIssue = serde_json::from_str(line).unwrap();
-        issue.initialize();
-        issue
+        serde_json::from_str(line).unwrap()
     }
 
-    fn initialize(&mut self) {
-        if let Some(manifest_path) = &self.manifest_path {
-            let manifest_path_buf = PathBuf::from(manifest_path);
-            self.path_prefix = if manifest_path_buf.ends_with("Cargo.toml") {
-                manifest_path_buf.parent().unwrap().to_path_buf()
-            } else {
-                manifest_path_buf
-            };
-        }
-    }
-
-    // Cargo reports `file_name` relative to the workspace root, which can be any
-    // ancestor of the crate directory, e.g. `crates/probe/src/lib.rs`. Keep the
-    // crate-relative guess when that file exists, otherwise use the first ancestor
-    // of the crate directory that has the file.
+    // For a crate inside the workspace, cargo runs rustc from the workspace root
+    // and passes the target's root file relative to it, so a relative `file_name`
+    // starts with that file's directory as seen from the workspace root, e.g.
+    // `crates/probe/src` in `crates/probe/src/lib.rs`. Removing the longest such
+    // suffix from the absolute `src_path` directory leaves the workspace root.
+    // Absolute file names, such as spans in other crates, are kept as they are.
     fn resolve_path(&self, file_name: &str) -> String {
         let file_path = Path::new(file_name);
-        let crate_relative_path = self
-            .path_prefix
-            .file_name()
-            .and_then(|crate_dir_name| file_path.strip_prefix(crate_dir_name).ok())
-            .unwrap_or(file_path);
-        let guess = self.path_prefix.join(crate_relative_path);
+        let Some(src_dir) = self
+            .target
+            .as_ref()
+            .and_then(|target| target.src_path.as_deref())
+            .and_then(|src_path| Path::new(src_path).parent())
+        else {
+            return path_to_string(file_path);
+        };
 
-        if guess.exists() {
-            return path_to_string(guess);
-        }
-
-        let resolved = self
-            .path_prefix
+        let workspace_root = src_dir
             .ancestors()
-            .map(|ancestor| ancestor.join(file_path))
-            .find(|path| path.exists())
-            .unwrap_or(guess);
+            .filter(|ancestor| {
+                src_dir
+                    .strip_prefix(ancestor)
+                    .is_ok_and(|src_dir_suffix| file_path.starts_with(src_dir_suffix))
+            })
+            .last()
+            .unwrap_or(src_dir);
 
-        path_to_string(resolved)
+        path_to_string(workspace_root.join(file_path))
     }
 }
 
@@ -454,52 +447,45 @@ mod test {
 
     #[test]
     fn clippy_issue_resolve_path() {
-        let issue = ClippyIssue::from_json(r#"{"manifest_path":"/a/package_name/Cargo.toml"}"#);
+        let issue = ClippyIssue::from_json(r#"{"target":{"src_path":"/repo/probe/src/lib.rs"}}"#);
         assert_eq!(
-            issue.resolve_path("package_name/src/main.rs"),
-            "/a/package_name/src/main.rs"
-        );
-        assert_eq!(
-            issue.resolve_path("not_package_name/src/main.rs"),
-            "/a/package_name/not_package_name/src/main.rs"
+            issue.resolve_path("probe/src/lib.rs"),
+            "/repo/probe/src/lib.rs"
         );
     }
 
     #[test]
     fn clippy_issue_resolve_path_nested_workspace_member() {
-        let root = tempfile::tempdir().unwrap();
-        let file_path = root.path().join("crates/probe/src/lib.rs");
-        std::fs::create_dir_all(file_path.parent().unwrap()).unwrap();
-        std::fs::write(&file_path, "").unwrap();
-        let manifest_path = root.path().join("crates/probe/Cargo.toml");
-        let issue = ClippyIssue::from_json(
-            &serde_json::json!({ "manifest_path": manifest_path }).to_string(),
-        );
+        let issue =
+            ClippyIssue::from_json(r#"{"target":{"src_path":"/repo/crates/probe/src/lib.rs"}}"#);
         assert_eq!(
             issue.resolve_path("crates/probe/src/lib.rs"),
-            path_to_string(file_path)
+            "/repo/crates/probe/src/lib.rs"
         );
     }
 
     #[test]
     fn clippy_issue_resolve_path_module_dir_matching_crate_dir() {
-        let root = tempfile::tempdir().unwrap();
-        let file_path = root.path().join("src/server/src/server/mod.rs");
-        std::fs::create_dir_all(file_path.parent().unwrap()).unwrap();
-        std::fs::write(&file_path, "").unwrap();
-        let manifest_path = root.path().join("src/server/Cargo.toml");
-        let issue = ClippyIssue::from_json(
-            &serde_json::json!({ "manifest_path": manifest_path }).to_string(),
-        );
+        let issue =
+            ClippyIssue::from_json(r#"{"target":{"src_path":"/repo/src/server/src/lib.rs"}}"#);
         assert_eq!(
             issue.resolve_path("src/server/mod.rs"),
-            path_to_string(file_path)
+            "/repo/src/server/src/server/mod.rs"
         );
     }
 
     #[test]
-    fn clippy_issue_invalid_manifest() {
-        let issue = ClippyIssue::from_json(r#"{"manifest_path":"/a"}"#);
-        assert_eq!(issue.resolve_path("b/c"), "/a/b/c");
+    fn clippy_issue_resolve_path_build_script() {
+        let issue = ClippyIssue::from_json(r#"{"target":{"src_path":"/repo/app/build.rs"}}"#);
+        assert_eq!(issue.resolve_path("build.rs"), "/repo/app/build.rs");
+    }
+
+    #[test]
+    fn clippy_issue_resolve_path_null_src_path() {
+        let issue = ClippyIssue::from_json(r#"{"target":{"src_path":null}}"#);
+        assert_eq!(
+            issue.resolve_path("/repo/target/build/metabuild.rs"),
+            "/repo/target/build/metabuild.rs"
+        );
     }
 }

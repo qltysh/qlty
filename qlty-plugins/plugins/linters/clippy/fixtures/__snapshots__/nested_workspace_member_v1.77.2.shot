@@ -1,0 +1,61 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`linter=clippy fixture=nested_workspace_member version=1.77.2 1`] = `
+{
+  "issues": [
+    {
+      "category": "CATEGORY_LINT",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#len_zero",
+      "level": "LEVEL_MEDIUM",
+      "location": {
+        "path": "crates/probe/src/lib.rs",
+        "range": {
+          "endByte": 66,
+          "endColumn": 21,
+          "endLine": 2,
+          "startByte": 50,
+          "startColumn": 5,
+          "startLine": 2,
+        },
+      },
+      "message": "length comparison to zero",
+      "mode": "MODE_BLOCK",
+      "ruleKey": "len_zero",
+      "snippet": "    input.len() == 0",
+      "snippetWithContext": "pub fn is_empty_input(input: &[u8]) -> bool {
+    input.len() == 0
+}",
+      "suggestions": [
+        {
+          "patch": "--- original
++++ modified
+@@ -1,3 +1,3 @@
+ pub fn is_empty_input(input: &[u8]) -> bool {
+-    input.len() == 0
++    input.is_empty()
+ }
+",
+          "replacements": [
+            {
+              "data": "input.is_empty()",
+              "location": {
+                "path": "crates/probe/src/lib.rs",
+                "range": {
+                  "endByte": 66,
+                  "endColumn": 21,
+                  "endLine": 2,
+                  "startByte": 50,
+                  "startColumn": 5,
+                  "startLine": 2,
+                },
+              },
+            },
+          ],
+          "source": "SUGGESTION_SOURCE_TOOL",
+        },
+      ],
+      "tool": "clippy",
+    },
+  ],
+}
+`;
