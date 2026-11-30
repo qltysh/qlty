@@ -1,11 +1,11 @@
 // Jest Snapshot v1, https://goo.gl/fbAQLP
 
-exports[`linter=clippy fixture=nested_basic version=1.77.2 1`] = `
+exports[`linter=clippy fixture=nested_basic version=1.100.1 1`] = `
 {
   "issues": [
     {
       "category": "CATEGORY_LINT",
-      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#double_comparisons",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#double_comparisons",
       "level": "LEVEL_MEDIUM",
       "location": {
         "path": "random_parent_dir/src/main.rs",
@@ -80,7 +80,7 @@ fn main() {
     },
     {
       "category": "CATEGORY_LINT",
-      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#manual_non_exhaustive",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#manual_non_exhaustive",
       "level": "LEVEL_MEDIUM",
       "location": {
         "path": "random_parent_dir/src/main.rs",
@@ -123,7 +123,7 @@ fn main() {
     },
     {
       "category": "CATEGORY_LINT",
-      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#needless_if",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#needless_ifs",
       "level": "LEVEL_MEDIUM",
       "location": {
         "path": "random_parent_dir/src/main.rs",
@@ -138,7 +138,7 @@ fn main() {
       },
       "message": "this \`if\` branch is empty",
       "mode": "MODE_BLOCK",
-      "ruleKey": "needless_if",
+      "ruleKey": "needless_ifs",
       "snippet": "    if x == y || x < y {}",
       "snippetWithContext": "// be compiled to actually trigger it.
 pub enum Gibberish {
@@ -170,19 +170,18 @@ fn main() {
      let x = 1;
      let y = 2;
 -    if x == y || x < y {}
-+    x == y || x < y;
++    
      println!("Hello World");
 
      // empty format literal
 ",
           "replacements": [
             {
-              "data": "x == y || x < y;",
               "location": {
                 "path": "random_parent_dir/src/main.rs",
                 "range": {
                   "endByte": 378,
-                  "endColumn": 21,
+                  "endColumn": 5,
                   "endLine": 13,
                   "startByte": 357,
                   "startColumn": 5,
@@ -198,7 +197,7 @@ fn main() {
     },
     {
       "category": "CATEGORY_LINT",
-      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#needless_range_loop",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#needless_range_loop",
       "level": "LEVEL_MEDIUM",
       "location": {
         "path": "random_parent_dir/src/main.rs",
@@ -240,7 +239,7 @@ fn main() {
     },
     {
       "category": "CATEGORY_LINT",
-      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#print_literal",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#print_literal",
       "level": "LEVEL_MEDIUM",
       "location": {
         "path": "random_parent_dir/src/main.rs",
@@ -328,7 +327,7 @@ fn main() {
     },
     {
       "category": "CATEGORY_LINT",
-      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#useless_vec",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#useless_vec",
       "level": "LEVEL_MEDIUM",
       "location": {
         "path": "random_parent_dir/src/main.rs",

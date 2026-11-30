@@ -1,0 +1,125 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`linter=clippy fixture=cargo_2024 version=1.100.1 1`] = `
+{
+  "issues": [
+    {
+      "category": "CATEGORY_LINT",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#len_zero",
+      "level": "LEVEL_MEDIUM",
+      "location": {
+        "path": "src/main.rs",
+        "range": {
+          "endByte": 58,
+          "endColumn": 20,
+          "endLine": 3,
+          "startByte": 46,
+          "startColumn": 8,
+          "startLine": 3,
+        },
+      },
+      "message": "length comparison to zero",
+      "mode": "MODE_BLOCK",
+      "ruleKey": "len_zero",
+      "snippet": "    if x.len() == 0 {",
+      "snippetWithContext": "fn main() {
+    let x = vec![1, 2, 3];
+    if x.len() == 0 {
+        println!("empty");
+    }
+}",
+      "suggestions": [
+        {
+          "patch": "--- original
++++ modified
+@@ -1,6 +1,6 @@
+ fn main() {
+     let x = vec![1, 2, 3];
+-    if x.len() == 0 {
++    if x.is_empty() {
+         println!("empty");
+     }
+ }
+",
+          "replacements": [
+            {
+              "data": "x.is_empty()",
+              "location": {
+                "path": "src/main.rs",
+                "range": {
+                  "endByte": 58,
+                  "endColumn": 20,
+                  "endLine": 3,
+                  "startByte": 46,
+                  "startColumn": 8,
+                  "startLine": 3,
+                },
+              },
+            },
+          ],
+          "source": "SUGGESTION_SOURCE_TOOL",
+        },
+      ],
+      "tool": "clippy",
+    },
+    {
+      "category": "CATEGORY_LINT",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#useless_vec",
+      "level": "LEVEL_MEDIUM",
+      "location": {
+        "path": "src/main.rs",
+        "range": {
+          "endByte": 37,
+          "endColumn": 26,
+          "endLine": 2,
+          "startByte": 24,
+          "startColumn": 13,
+          "startLine": 2,
+        },
+      },
+      "message": "useless use of \`vec!\`",
+      "mode": "MODE_BLOCK",
+      "ruleKey": "useless_vec",
+      "snippet": "    let x = vec![1, 2, 3];",
+      "snippetWithContext": "fn main() {
+    let x = vec![1, 2, 3];
+    if x.len() == 0 {
+        println!("empty");
+    }
+}",
+      "suggestions": [
+        {
+          "patch": "--- original
++++ modified
+@@ -1,5 +1,5 @@
+ fn main() {
+-    let x = vec![1, 2, 3];
++    let x = [1, 2, 3];
+     if x.len() == 0 {
+         println!("empty");
+     }
+",
+          "replacements": [
+            {
+              "data": "[1, 2, 3]",
+              "location": {
+                "path": "src/main.rs",
+                "range": {
+                  "endByte": 37,
+                  "endColumn": 22,
+                  "endLine": 2,
+                  "startByte": 24,
+                  "startColumn": 13,
+                  "startLine": 2,
+                },
+              },
+            },
+          ],
+          "source": "SUGGESTION_SOURCE_TOOL",
+        },
+      ],
+      "tool": "clippy",
+    },
+  ],
+}
+`;
