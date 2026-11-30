@@ -1,31 +1,8 @@
 // Jest Snapshot v1, https://goo.gl/fbAQLP
 
-exports[`linter=clippy fixture=multiple_files version=1.77.2 1`] = `
+exports[`linter=clippy fixture=multiple_files version=1.100.1 1`] = `
 {
   "issues": [
-    {
-      "category": "CATEGORY_LINT",
-      "level": "LEVEL_MEDIUM",
-      "location": {
-        "path": "src/high.rs",
-        "range": {
-          "endByte": 34,
-          "endColumn": 16,
-          "endLine": 2,
-          "startByte": 23,
-          "startColumn": 5,
-          "startLine": 2,
-        },
-      },
-      "message": "this arithmetic operation will overflow",
-      "mode": "MODE_BLOCK",
-      "ruleKey": "arithmetic_overflow",
-      "snippet": "    100u8 << 10;",
-      "snippetWithContext": "fn do_bad_math() {
-    100u8 << 10;
-}",
-      "tool": "clippy",
-    },
     {
       "category": "CATEGORY_LINT",
       "level": "LEVEL_MEDIUM",
@@ -51,7 +28,7 @@ exports[`linter=clippy fixture=multiple_files version=1.77.2 1`] = `
     },
     {
       "category": "CATEGORY_LINT",
-      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#double_comparisons",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#double_comparisons",
       "level": "LEVEL_MEDIUM",
       "location": {
         "path": "src/main.rs",
@@ -112,7 +89,7 @@ fn main() {
     },
     {
       "category": "CATEGORY_LINT",
-      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#needless_if",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#needless_ifs",
       "level": "LEVEL_MEDIUM",
       "location": {
         "path": "src/main.rs",
@@ -127,7 +104,7 @@ fn main() {
       },
       "message": "this \`if\` branch is empty",
       "mode": "MODE_BLOCK",
-      "ruleKey": "needless_if",
+      "ruleKey": "needless_ifs",
       "snippet": "    if x == y || x < y {}",
       "snippetWithContext": "mod high;
 
@@ -146,18 +123,17 @@ fn main() {
      let x = 1;
      let y = 2;
 -    if x == y || x < y {}
-+    x == y || x < y;
++    
      println!("Hello World");
  }
 ",
           "replacements": [
             {
-              "data": "x == y || x < y;",
               "location": {
                 "path": "src/main.rs",
                 "range": {
                   "endByte": 78,
-                  "endColumn": 21,
+                  "endColumn": 5,
                   "endLine": 6,
                   "startByte": 57,
                   "startColumn": 5,
@@ -173,7 +149,7 @@ fn main() {
     },
     {
       "category": "CATEGORY_LINT",
-      "documentationUrl": "https://rust-lang.github.io/rust-clippy/master/index.html#no_effect",
+      "documentationUrl": "https://rust-lang.github.io/rust-clippy/rust-<version>/index.html#no_effect",
       "level": "LEVEL_MEDIUM",
       "location": {
         "path": "src/high.rs",

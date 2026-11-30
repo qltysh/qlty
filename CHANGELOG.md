@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Default the managed Rust runtime to 1.100.1, up from 1.77.2, so clippy and rustfmt work on projects with a version 4 `Cargo.lock`, `edition = "2024"` or `resolver = "3"`. Clippy and rustc 1.100.1 report different issues than 1.77.2: clippy may report new issues, it renamed `needless_if` to `needless_ifs`, so update ignores and triage rules that name the old rule, and some 1.77.2 findings no longer appear. A Rust pin under `[runtimes.enabled]` in `qlty.toml` overrides that default (#3068)
+- Don't crash when clippy reports a warning with no source location, such as rustc's warning that a lint named in `[lints]` in `Cargo.toml` has been renamed or is unknown (#3068)
+
 ## v0.675.0 (2026-11-30)
 
 ### Fixed

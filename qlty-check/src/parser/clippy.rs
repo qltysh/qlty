@@ -140,6 +140,11 @@ impl Parser for Clippy {
                 continue;
             }
 
+            if clippy_issue.message.as_ref().unwrap().spans.is_empty() {
+                trace!("Clippy issue spans are empty: {:?}", clippy_issue);
+                continue;
+            }
+
             let message = clippy_issue.message.as_ref().unwrap();
             let code = message.code.clone();
             let suggestion = self.build_suggestion(message, &clippy_issue);
@@ -416,6 +421,16 @@ mod test {
                       startByte: 523
                       endByte: 542
         "#);
+    }
+
+    #[test]
+    fn parse_message_without_spans() {
+        let clippy = Clippy::default();
+
+        let input = r###"{"reason":"compiler-message","package_id":"path+file:///tmp/lints#v4proj@0.1.0","manifest_path":"/tmp/lints/Cargo.toml","target":{"kind":["bin"],"crate_types":["bin"],"name":"v4proj","src_path":"/tmp/lints/src/main.rs","edition":"2021","doc":true,"doctest":false,"test":true},"message":{"rendered":"warning: lint `clippy::needless_if` has been renamed to `clippy::needless_ifs`\n  |\n  = help: use the new name `clippy::needless_ifs`\n  = note: requested on the command line with `-A clippy::needless_if`\n  = note: `#[warn(renamed_and_removed_lints)]` on by default\n\n","$message_type":"diagnostic","children":[{"children":[],"code":null,"level":"help","message":"use the new name `clippy::needless_ifs`","rendered":null,"spans":[]},{"children":[],"code":null,"level":"note","message":"requested on the command line with `-A clippy::needless_if`","rendered":null,"spans":[]},{"children":[],"code":null,"level":"note","message":"`#[warn(renamed_and_removed_lints)]` on by default","rendered":null,"spans":[]}],"level":"warning","message":"lint `clippy::needless_if` has been renamed to `clippy::needless_ifs`","spans":[],"code":{"code":"renamed_and_removed_lints","explanation":null}}}"###;
+
+        let issues = clippy.parse("clippy", input);
+        assert!(issues.unwrap().is_empty());
     }
 
     #[test]
