@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.676.0 (2026-12-01)
+
+### Fixed
+
+- Run the `biome` lint driver for Biome 2 from the directory of each file's outermost Biome config, so repositories with Biome configs only in subdirectories no longer fail with `EOF while parsing a value at line 1 column 0`. For Biome 1.x, change a lint driver override keyed on `version_matcher = "<2.4.0"` to `"<2.0.0"` (#3035)
+
 ## v0.675.0 (2026-11-30)
 
 ### Fixed
