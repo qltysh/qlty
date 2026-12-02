@@ -196,7 +196,9 @@ pub enum InvocationDirectoryType {
 
     /// The highest directory, from the target up to the root, that has any of
     /// the plugin's config files, or the root if none does. A config that Qlty
-    /// places at the root when it runs counts as a root config.
+    /// places at the root when it runs counts as a root config. With a plugin
+    /// prefix, the root is the prefix directory, and a config above it counts
+    /// as a root config.
     #[serde(rename = "root_or_outermost_config")]
     RootOrOutermostConfig,
 

@@ -58,7 +58,9 @@ output_missing = "parse"
 runs_from = { type = "root_or_outermost_config" }
 batch_by = "invocation_directory"
 
-[plugins.definitions.biome.drivers.format]
+# The first matching entry wins, so this one must stay before "<2.4.0".
+[[plugins.definitions.biome.drivers.format.version]]
+version_matcher = "<2.0.0"
 script = "biome format --write ${target}"
 success_codes = [0, 1]
 output = "rewrite"
@@ -66,3 +68,29 @@ batch = true
 cache_results = true
 driver_type = "formatter"
 suggested = "config"
+
+[[plugins.definitions.biome.drivers.format.version]]
+version_matcher = "<2.4.0"
+script = "biome format --write ${target}"
+success_codes = [0, 1]
+output = "rewrite"
+batch = true
+cache_results = true
+driver_type = "formatter"
+suggested = "config"
+runs_from = { type = "root_or_outermost_config" }
+batch_by = "invocation_directory"
+
+[[plugins.definitions.biome.drivers.format.version]]
+version_matcher = ">=2.4.0"
+# Biome 2.4.0 added the hidden config names.
+config_files = [".biome.json", ".biome.jsonc"]
+script = "biome format --write ${target}"
+success_codes = [0, 1]
+output = "rewrite"
+batch = true
+cache_results = true
+driver_type = "formatter"
+suggested = "config"
+runs_from = { type = "root_or_outermost_config" }
+batch_by = "invocation_directory"
