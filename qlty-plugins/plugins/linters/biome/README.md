@@ -38,7 +38,7 @@ Biome analyzes: TypeScript (`.ts`, `.tsx`), JavaScript (`.js`, `.jsx`), JSON (`.
 
 To keep your project tidy, you can move configuration files into `.qlty/configs` and Qlty will find and use them when running Biome.
 
-With Biome 2, Qlty runs `biome lint` from the outermost directory that has a Biome configuration file, or from the repository root if there is none. A repository with a root configuration file runs from the root, and nested configurations apply as Biome's own rules describe.
+With Biome 2, Qlty runs `biome lint` and `biome format` from the outermost directory that has a Biome configuration file, or from the repository root if there is none. A repository with a root configuration file runs from the root, and nested configurations apply as Biome's own rules describe.
 
 ## Troubleshooting
 

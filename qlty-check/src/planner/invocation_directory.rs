@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use qlty_analysis::{utils::fs::path_to_native_string, WorkspaceEntry};
+use qlty_analysis::{utils::fs::path_to_native_string, WorkspaceEntry, WorkspaceEntryKind};
 use qlty_config::{
     config::{DriverDef, InvocationDirectoryType, PluginDef},
     Library,
@@ -118,8 +118,21 @@ impl InvocationDirectoryPlanner {
         Ok(self.target_root.clone())
     }
 
+    // Formatters run on a copy of the repository, and a plugin prefix makes target paths
+    // relative to that prefix, so the search compares paths relative to the target root.
     fn root_or_outermost_config(&self, target: &WorkspaceEntry) -> Result<PathBuf> {
-        let target_directory = self.target_directory(target)?;
+        let source_root = self
+            .workspace_root
+            .join(self.plugin.prefix.clone().unwrap_or_default());
+        let target_directory = if target.kind == WorkspaceEntryKind::Directory {
+            target.path.clone()
+        } else {
+            target
+                .path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default()
+        };
         let workspace_config_path = Library::new(&self.workspace_root)
             .with_context(|| {
                 format!(
@@ -143,12 +156,22 @@ impl InvocationDirectoryPlanner {
             .map(|config| {
                 normalize_config_path(&config, &self.workspace_root, &workspace_config_path)
             })
-            .filter_map(|path| path.parent().map(Path::to_path_buf))
+            .filter_map(|path| {
+                let directory = path.parent()?;
+                match directory.strip_prefix(&source_root) {
+                    Ok(relative_directory) => Some(relative_directory.to_path_buf()),
+                    // A config above the prefix applies to every target under it.
+                    Err(_) if source_root.starts_with(directory) => Some(PathBuf::new()),
+                    Err(_) => None,
+                }
+            })
             .filter(|directory| target_directory.starts_with(directory))
             .min_by_key(|directory| directory.components().count());
 
         match outermost_config_directory {
-            Some(directory) if directory.starts_with(&self.target_root) => Ok(directory),
+            Some(directory) if !directory.as_os_str().is_empty() => {
+                Ok(self.target_root.join(directory))
+            }
             _ => Ok(self.target_root.clone()),
         }
     }
@@ -472,6 +495,88 @@ mod test {
         planner.target_root = temp_dir.path().join("lib");
 
         let invocation_directory = planner.compute(&target_files("greetings.rb")).unwrap();
+        assert_eq!(invocation_directory, temp_dir.path().join("lib"));
+    }
+
+    #[test]
+    fn test_root_or_outermost_config_uses_config_directory_in_staging_area() {
+        let (temp_dir, _) = sample_repo();
+        let staging_dir = tempdir().unwrap();
+        let mut planner = outermost_config_planner(temp_dir.path(), &["lib/tasks/biome.jsonc"]);
+        planner.target_root = staging_dir.path().to_path_buf();
+
+        let invocation_directory = planner.compute(&target_files("lib/tasks/some.rb")).unwrap();
+        assert_eq!(invocation_directory, staging_dir.path().join("lib/tasks"));
+    }
+
+    #[test]
+    fn test_root_or_outermost_config_uses_root_in_staging_area_with_root_config() {
+        let (temp_dir, _) = sample_repo();
+        let staging_dir = tempdir().unwrap();
+        let mut planner =
+            outermost_config_planner(temp_dir.path(), &["lib/tasks/biome.jsonc", "biome.json"]);
+        planner.target_root = staging_dir.path().to_path_buf();
+
+        let invocation_directory = planner.compute(&target_files("lib/tasks/some.rb")).unwrap();
+        assert_eq!(invocation_directory, staging_dir.path());
+    }
+
+    #[test]
+    fn test_root_or_outermost_config_uses_config_directory_under_prefix() {
+        let (temp_dir, _) = sample_repo();
+        let mut planner = outermost_config_planner(temp_dir.path(), &["lib/tasks/biome.jsonc"]);
+        planner.plugin.prefix = Some("lib".to_string());
+        planner.target_root = temp_dir.path().join("lib");
+
+        let invocation_directory = planner.compute(&target_files("tasks/some.rb")).unwrap();
+        assert_eq!(invocation_directory, temp_dir.path().join("lib/tasks"));
+    }
+
+    #[test]
+    fn test_root_or_outermost_config_uses_config_directory_under_prefix_in_staging_area() {
+        let (temp_dir, _) = sample_repo();
+        let staging_dir = tempdir().unwrap();
+        let mut planner = outermost_config_planner(temp_dir.path(), &["lib/tasks/biome.jsonc"]);
+        planner.plugin.prefix = Some("lib".to_string());
+        planner.target_root = staging_dir.path().join("lib");
+
+        let invocation_directory = planner.compute(&target_files("tasks/some.rb")).unwrap();
+        assert_eq!(invocation_directory, staging_dir.path().join("lib/tasks"));
+    }
+
+    #[test]
+    fn test_root_or_outermost_config_uses_prefix_root_with_config_above_prefix() {
+        let (temp_dir, _) = sample_repo();
+        let mut planner =
+            outermost_config_planner(temp_dir.path(), &["lib/tasks/biome.jsonc", "biome.json"]);
+        planner.plugin.prefix = Some("lib".to_string());
+        planner.target_root = temp_dir.path().join("lib");
+
+        let invocation_directory = planner.compute(&target_files("tasks/some.rb")).unwrap();
+        assert_eq!(invocation_directory, temp_dir.path().join("lib"));
+    }
+
+    #[test]
+    fn test_root_or_outermost_config_uses_directory_target_with_config() {
+        let (temp_dir, _) = sample_repo();
+        let planner = outermost_config_planner(temp_dir.path(), &["lib/tasks/biome.jsonc"]);
+        let target = Target {
+            kind: WorkspaceEntryKind::Directory,
+            ..target_files("lib/tasks")
+        };
+
+        let invocation_directory = planner.compute(&target).unwrap();
+        assert_eq!(invocation_directory, temp_dir.path().join("lib/tasks"));
+    }
+
+    #[test]
+    fn test_root_or_outermost_config_ignores_config_beside_prefix() {
+        let (temp_dir, _) = sample_repo();
+        let mut planner = outermost_config_planner(temp_dir.path(), &["other/biome.json"]);
+        planner.plugin.prefix = Some("lib".to_string());
+        planner.target_root = temp_dir.path().join("lib");
+
+        let invocation_directory = planner.compute(&target_files("tasks/some.rb")).unwrap();
         assert_eq!(invocation_directory, temp_dir.path().join("lib"));
     }
 
