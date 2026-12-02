@@ -53,6 +53,7 @@ use qlty_config::config::TargetType;
 use qlty_types::analysis::v1::Category;
 use qlty_types::analysis::v1::ExitResult;
 use qlty_types::analysis::v1::Issue;
+use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -68,6 +69,7 @@ use tracing::{debug, error, info};
 
 const DEFAULT_SUCCESS_EXIT_CODE: i64 = 0;
 const MAX_OUTPUT_SIZE_BYTES: usize = 1024 * 1024 * 100; // 100 MB
+const MAX_LOGGED_DROPPED_PATHS: usize = 5;
 const DISABLE_SECRET_REDACTION_VAR: &str = "QLTY_INSECURE_DISABLE_SECRET_REDACTION";
 static DISABLED_REDACTION_WARNING: Once = Once::new();
 
@@ -277,6 +279,10 @@ impl Driver {
                     });
                 }
 
+                if tracing::enabled!(tracing::Level::DEBUG) {
+                    self.log_dropped_paths(&issues_by_path, &file_results, plan);
+                }
+
                 Ok(file_results)
             }
             Err(e) => {
@@ -288,6 +294,35 @@ impl Driver {
                 );
                 Err(e)
             }
+        }
+    }
+
+    fn log_dropped_paths(
+        &self,
+        issues_by_path: &std::collections::HashMap<Option<PathBuf>, Vec<Issue>>,
+        file_results: &[FileResult],
+        plan: &InvocationPlan,
+    ) {
+        let kept_paths: HashSet<PathBuf> = file_results
+            .iter()
+            .map(|result| PathBuf::from(&result.path))
+            .collect();
+        let dropped_paths: Vec<String> = issues_by_path
+            .keys()
+            .flatten()
+            .filter(|path| !kept_paths.contains(*path))
+            .map(path_to_string)
+            .sorted()
+            .collect();
+
+        if !dropped_paths.is_empty() {
+            debug!(
+                "{}: {}: Discarded issues in {} paths that match no file in this invocation, such as {:?}",
+                plan.invocation_id,
+                plan.invocation_label(),
+                dropped_paths.len(),
+                &dropped_paths[..dropped_paths.len().min(MAX_LOGGED_DROPPED_PATHS)]
+            );
         }
     }
 
@@ -619,6 +654,7 @@ pub mod test {
     };
     use qlty_types::analysis::v1::{ExecutionVerb, Location, Range, Replacement, Suggestion};
     use std::{path::PathBuf, sync::Arc, time::SystemTime};
+    use tracing_test::traced_test;
 
     pub fn build_driver(success_codes: Vec<i64>, error_codes: Vec<i64>) -> Driver {
         Driver {
@@ -1017,6 +1053,46 @@ pub mod test {
             invocation_directory_def: InvocationDirectoryDef { kind, path: None },
             edition: None,
         }
+    }
+
+    fn clippy_output_line(file_name: &str) -> String {
+        format!(
+            r#"{{"reason":"compiler-message","manifest_path":"/var/root/Cargo.toml","message":{{"rendered":null,"code":{{"code":"clippy::len_zero","explanation":null}},"level":"warning","message":"length comparison to zero","children":[],"spans":[{{"byte_start":0,"byte_end":1,"column_start":1,"column_end":2,"line_start":1,"line_end":1,"file_name":"{file_name}"}}]}}}}"#
+        )
+    }
+
+    #[test]
+    #[traced_test]
+    fn test_parse_logs_discarded_issue_paths() {
+        let mut plan = build_plan_with_directories(
+            PathBuf::from("/var/root"),
+            PathBuf::from("/var/root"),
+            InvocationDirectoryType::Root,
+        );
+        plan.workspace_entries = Arc::new(vec![WorkspaceEntry {
+            path: PathBuf::from("src/lib.rs"),
+            content_modified: SystemTime::now(),
+            language_name: None,
+            contents_size: 0,
+            kind: WorkspaceEntryKind::File,
+        }]);
+        let driver = Driver {
+            def: DriverDef {
+                output_format: OutputFormat::Clippy,
+                ..Default::default()
+            },
+        };
+        let output = format!(
+            "{}\n{}",
+            clippy_output_line("src/lib.rs"),
+            clippy_output_line("src/other.rs")
+        );
+
+        driver.parse(&output, &plan).unwrap();
+
+        assert!(logs_contain(
+            r#"Discarded issues in 1 paths that match no file in this invocation, such as ["src/other.rs"]"#
+        ));
     }
 
     fn build_parent_with_driver(target_path: &str) -> Driver {
