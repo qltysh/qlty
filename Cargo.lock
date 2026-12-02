@@ -3330,6 +3330,7 @@ dependencies = [
  "tracing",
  "tracing-test",
  "ureq",
+ "url",
  "zip",
 ]
 

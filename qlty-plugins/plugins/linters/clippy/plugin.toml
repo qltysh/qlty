@@ -11,7 +11,7 @@ affects_cache = ["Cargo.toml", "Cargo.lock"]
 description = "Rust linter"
 
 [plugins.definitions.clippy.drivers.lint]
-script = "cargo clippy --message-format json --locked -- --cap-lints=warn --no-deps"
+script = "cargo clippy --message-format json --locked -- --cap-lints=warn --no-deps && cargo locate-project --workspace"
 target = { type = "parent_with", path = "Cargo.toml" }
 runs_from = { type = "target_directory" }
 success_codes = [0, 101, 383]

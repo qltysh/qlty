@@ -1,63 +1,96 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::source_reader::offset_to_location;
 
 use super::Parser;
 use anyhow::Result;
-use qlty_analysis::utils::fs::path_to_string;
+use qlty_analysis::{join_path_string, utils::fs::path_to_string};
 use qlty_types::analysis::v1::{
     Category, Issue, Level, Location, Range, Replacement, Suggestion, SuggestionSource,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tracing::{trace, warn};
+use url::Url;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 struct ClippyIssue {
     message: Option<Message>,
     success: Option<bool>,
     manifest_path: Option<String>,
-    target: Option<CargoTarget>,
+    package_id: Option<String>,
+
+    #[serde(skip)]
+    package_name: String,
+
+    #[serde(skip)]
+    path_prefix: PathBuf,
+
+    #[serde(skip)]
+    workspace_root: Option<PathBuf>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct CargoTarget {
-    src_path: Option<String>,
+#[derive(Debug, Deserialize)]
+struct LocatedProject {
+    root: PathBuf,
+}
+
+// The driver script ends with `cargo locate-project --workspace`, which prints
+// `{"root":"<workspace root>/Cargo.toml"}` as the last line after a successful
+// clippy run. Cargo runs rustc from the workspace root, so relative span file
+// names are relative to that directory. Output without this line keeps the
+// crate-relative logic.
+fn cargo_workspace_root(output: &str) -> Option<PathBuf> {
+    let last_line = output.trim().lines().next_back()?;
+    let located_project: LocatedProject = serde_json::from_str(last_line).ok()?;
+    located_project.root.parent().map(Path::to_path_buf)
 }
 
 impl ClippyIssue {
     fn from_json(line: &str) -> Self {
-        serde_json::from_str(line).unwrap()
+        let mut issue: ClippyIssue = serde_json::from_str(line).unwrap();
+        issue.initialize();
+        issue
     }
 
-    // For a crate inside the workspace, cargo runs rustc from the workspace root
-    // and passes the target's root file relative to it, so a relative `file_name`
-    // starts with that file's directory as seen from the workspace root, e.g.
-    // `crates/probe/src` in `crates/probe/src/lib.rs`. Removing the longest such
-    // suffix from the absolute `src_path` directory leaves the workspace root.
-    // Absolute file names, such as spans in other crates, are kept as they are.
-    fn resolve_path(&self, file_name: &str) -> String {
-        let file_path = Path::new(file_name);
-        let Some(src_dir) = self
-            .target
-            .as_ref()
-            .and_then(|target| target.src_path.as_deref())
-            .and_then(|src_path| Path::new(src_path).parent())
-        else {
-            return path_to_string(file_path);
-        };
+    fn initialize(&mut self) {
+        if let Some(package_id) = &self.package_id {
+            let package_id = package_id
+                .split(' ')
+                .next_back()
+                .unwrap()
+                .replace(['(', ')'], "");
+            if let Ok(url) = Url::parse(&package_id) {
+                self.package_name = url
+                    .path_segments()
+                    .unwrap()
+                    .next_back()
+                    .unwrap()
+                    .to_string();
+            }
+        }
 
-        let workspace_root = src_dir
-            .ancestors()
-            .filter(|ancestor| {
-                src_dir
-                    .strip_prefix(ancestor)
-                    .is_ok_and(|src_dir_suffix| file_path.starts_with(src_dir_suffix))
-            })
-            .last()
-            .unwrap_or(src_dir);
+        if let Some(manifest_path) = &self.manifest_path {
+            let manifest_path_buf = PathBuf::from(manifest_path);
+            self.path_prefix = if manifest_path_buf.ends_with("Cargo.toml") {
+                manifest_path_buf.parent().unwrap().to_path_buf()
+            } else {
+                manifest_path_buf
+            };
+        }
+    }
 
-        path_to_string(workspace_root.join(file_path))
+    fn resolve_path(&self, file_name: &String) -> String {
+        if let Some(workspace_root) = &self.workspace_root {
+            return join_path_string!(workspace_root, file_name);
+        }
+
+        let mut file_path = PathBuf::from(file_name);
+        if !self.package_name.is_empty() && file_path.starts_with(&self.package_name) {
+            file_path = file_path.iter().skip(1).collect::<PathBuf>();
+        }
+
+        path_to_string(join_path_string!(&self.path_prefix, file_path))
     }
 }
 
@@ -96,9 +129,11 @@ impl Parser for Clippy {
     fn parse(&self, _plugin_name: &str, output: &str) -> Result<Vec<Issue>> {
         let mut issues = vec![];
         let lines = output.trim().lines();
+        let workspace_root = cargo_workspace_root(output);
 
         for line in lines {
-            let clippy_issue = ClippyIssue::from_json(line);
+            let mut clippy_issue = ClippyIssue::from_json(line);
+            clippy_issue.workspace_root.clone_from(&workspace_root);
 
             if Some(false) == clippy_issue.success {
                 warn!(
@@ -447,45 +482,113 @@ mod test {
 
     #[test]
     fn clippy_issue_resolve_path() {
-        let issue = ClippyIssue::from_json(r#"{"target":{"src_path":"/repo/probe/src/lib.rs"}}"#);
+        let issue = ClippyIssue::from_json(
+            r#"{"package_id":"path+file:///a/package_name#1.0.0","manifest_path":"/a/package_name/Cargo.toml"}"#,
+        );
+        assert_eq!(issue.package_name, "package_name");
         assert_eq!(
-            issue.resolve_path("probe/src/lib.rs"),
-            "/repo/probe/src/lib.rs"
+            issue.resolve_path(&String::from("package_name/src/main.rs")),
+            "/a/package_name/src/main.rs"
+        );
+        assert_eq!(
+            issue.resolve_path(&String::from("not_package_name/src/main.rs")),
+            "/a/package_name/not_package_name/src/main.rs"
         );
     }
 
     #[test]
-    fn clippy_issue_resolve_path_nested_workspace_member() {
-        let issue =
-            ClippyIssue::from_json(r#"{"target":{"src_path":"/repo/crates/probe/src/lib.rs"}}"#);
+    fn clippy_issue_package_id() {
+        let issue = ClippyIssue::from_json(r#"{"package_id":"path+file:///a/pkg#1.0.0"}"#);
+        assert_eq!(issue.package_name, "pkg");
+
+        let issue = ClippyIssue::from_json(r#"{"package_id":"path+file:///pkg#1.0.0"}"#);
+        assert_eq!(issue.package_name, "pkg");
+
+        let issue = ClippyIssue::from_json(r#"{"package_id":"file:///pkg"}"#);
+        assert_eq!(issue.package_name, "pkg");
+
+        let issue = ClippyIssue::from_json(r#"{"package_id":"prefix 1.0 (file:///pkg)"}"#);
+        assert_eq!(issue.package_name, "pkg");
+    }
+
+    #[test]
+    fn clippy_issue_invalid_package_id() {
+        let issue = ClippyIssue::from_json(
+            r#"{"package_id":"INVALID_URL","manifest_path":"/a/Cargo.toml"}"#,
+        );
+        assert_eq!(issue.package_name, "");
         assert_eq!(
-            issue.resolve_path("crates/probe/src/lib.rs"),
+            issue.resolve_path(&String::from("INVALID_URL/a/b")),
+            "/a/INVALID_URL/a/b"
+        );
+    }
+
+    #[test]
+    fn clippy_issue_invalid_manifest() {
+        let issue = ClippyIssue::from_json(r#"{"package_id":"file:///pkg","manifest_path":"/a"}"#);
+        assert_eq!(issue.resolve_path(&String::from("b/c")), "/a/b/c");
+    }
+
+    const NESTED_MEMBER_OUTPUT: &str = r###"
+        {"reason":"compiler-message","package_id":"path+file:///repo/crates/probe#0.1.0","manifest_path":"/repo/crates/probe/Cargo.toml","target":{"kind":["lib"],"crate_types":["lib"],"name":"probe","src_path":"/repo/crates/probe/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true},"message":{"rendered":"warning: length comparison to zero\n --> crates/probe/src/lib.rs:2:5\n  |\n2 |     v.len() == 0\n  |     ^^^^^^^^^^^^ help: using `is_empty` is clearer and more explicit: `v.is_empty()`\n  |\n  = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#len_zero\n  = note: `#[warn(clippy::len_zero)]` on by default\n\n","$message_type":"diagnostic","children":[{"children":[],"code":null,"level":"help","message":"for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#len_zero","rendered":null,"spans":[]},{"children":[],"code":null,"level":"note","message":"`#[warn(clippy::len_zero)]` on by default","rendered":null,"spans":[]},{"children":[],"code":null,"level":"help","message":"using `is_empty` is clearer and more explicit","rendered":null,"spans":[{"byte_end":45,"byte_start":33,"column_end":17,"column_start":5,"expansion":null,"file_name":"crates/probe/src/lib.rs","is_primary":true,"label":null,"line_end":2,"line_start":2,"suggested_replacement":"v.is_empty()","suggestion_applicability":"MachineApplicable","text":[{"highlight_end":17,"highlight_start":5,"text":"    v.len() == 0"}]}]}],"code":{"code":"clippy::len_zero","explanation":null},"level":"warning","message":"length comparison to zero","spans":[{"byte_end":45,"byte_start":33,"column_end":17,"column_start":5,"expansion":null,"file_name":"crates/probe/src/lib.rs","is_primary":true,"label":null,"line_end":2,"line_start":2,"suggested_replacement":null,"suggestion_applicability":null,"text":[{"highlight_end":17,"highlight_start":5,"text":"    v.len() == 0"}]}]}}
+        {"reason":"build-finished","success":true}
+        {"root":"/repo/Cargo.toml"}
+    "###;
+
+    #[test]
+    fn parse_resolves_issue_path_from_workspace_root() {
+        let issues = Clippy::default()
+            .parse("clippy", NESTED_MEMBER_OUTPUT)
+            .unwrap();
+        assert_eq!(
+            issues[0].location.as_ref().unwrap().path,
             "/repo/crates/probe/src/lib.rs"
         );
     }
 
     #[test]
-    fn clippy_issue_resolve_path_module_dir_matching_crate_dir() {
-        let issue =
-            ClippyIssue::from_json(r#"{"target":{"src_path":"/repo/src/server/src/lib.rs"}}"#);
+    fn parse_resolves_replacement_path_from_workspace_root() {
+        let issues = Clippy::default()
+            .parse("clippy", NESTED_MEMBER_OUTPUT)
+            .unwrap();
         assert_eq!(
-            issue.resolve_path("src/server/mod.rs"),
-            "/repo/src/server/src/server/mod.rs"
+            issues[0].suggestions[0].replacements[0]
+                .location
+                .as_ref()
+                .unwrap()
+                .path,
+            "/repo/crates/probe/src/lib.rs"
         );
     }
 
     #[test]
-    fn clippy_issue_resolve_path_build_script() {
-        let issue = ClippyIssue::from_json(r#"{"target":{"src_path":"/repo/app/build.rs"}}"#);
-        assert_eq!(issue.resolve_path("build.rs"), "/repo/app/build.rs");
+    fn cargo_workspace_root_without_locate_project_line() {
+        assert_eq!(
+            cargo_workspace_root(r#"{"reason":"build-finished","success":true}"#),
+            None
+        );
     }
 
     #[test]
-    fn clippy_issue_resolve_path_null_src_path() {
-        let issue = ClippyIssue::from_json(r#"{"target":{"src_path":null}}"#);
+    fn clippy_issue_resolve_path_workspace_root_module_dir_matching_crate_dir() {
+        let mut issue = ClippyIssue::from_json(
+            r#"{"package_id":"path+file:///repo/src/server#0.1.0","manifest_path":"/repo/src/server/Cargo.toml"}"#,
+        );
+        issue.workspace_root = Some(PathBuf::from("/repo/src/server"));
         assert_eq!(
-            issue.resolve_path("/repo/target/build/metabuild.rs"),
-            "/repo/target/build/metabuild.rs"
+            issue.resolve_path(&String::from("server/mod.rs")),
+            "/repo/src/server/server/mod.rs"
+        );
+    }
+
+    #[test]
+    fn clippy_issue_resolve_path_workspace_root_absolute_file_name() {
+        let mut issue =
+            ClippyIssue::from_json(r#"{"manifest_path":"/repo/crates/probe/Cargo.toml"}"#);
+        issue.workspace_root = Some(PathBuf::from("/repo"));
+        assert_eq!(
+            issue.resolve_path(&String::from("/elsewhere/dep/src/lib.rs")),
+            "/elsewhere/dep/src/lib.rs"
         );
     }
 }
