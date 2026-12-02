@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.677.0 (2026-12-02)
+
+### Fixed
+
+- Run the `biome` format driver for Biome 2 from the directory of each file's outermost Biome config, which failed with `Found a nested root configuration, but there's already a root configuration` (#3072)
+- Report `clippy` issues in Cargo workspace members nested more than one directory below the workspace root, such as `crates/*`, which may surface existing issues for the first time (#3067)
+
 ## v0.676.0 (2026-12-01)
 
 ### Fixed
