@@ -6,5 +6,6 @@ flamegraph.svg
 /.markdownlint.json
 /.rustfmt.toml
 /.yamllint.yaml
+qlty-cli/tests/cmd/**/*.fixture-backup/
 tmp/
 **/.claude/settings.local.json
