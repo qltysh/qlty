@@ -17,6 +17,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
 - [I Have a Question](#i-have-a-question)
 - [I Want To Contribute](#i-want-to-contribute)
 - [Signed Commits](#signed-commits)
+- [CLI Test Fixtures](#cli-test-fixtures)
 - [Reporting Bugs](#reporting-bugs)
 - [Suggesting Enhancements](#suggesting-enhancements)
 
@@ -56,6 +57,12 @@ The community will be able to reply right away, and the Qlty team aims to reply 
 Every branch in this repository requires signed commits. GitHub rejects a push to `qltysh/qlty` that contains a commit without a [verified signature](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification). To set up signing, follow GitHub's guide to [signing commits](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits).
 
 Pull requests from forks don't need signed commits. We squash-merge pull requests, and GitHub signs the squashed commit.
+
+### CLI Test Fixtures
+
+Store dependency manifests and lockfiles in CLI `.in` fixtures with a `.fixture` suffix, such as `Cargo.toml.fixture`, `Gemfile.lock.fixture`, or `package.json.fixture`. This keeps test dependencies out of the repository's dependency graph.
+
+The CLI test harness moves the originals into an ignored sibling `.fixture-backup` directory and creates working copies with normal filenames, including nested files, before initializing the fixture's Git repository. Cleanup restores the originals, including when a test fails. If a process is killed, the next run recovers the backups first; fixtures restored or edited in the meantime take precedence over the backups. Keep file contents and references unchanged, and do not store both a suffixed file and its unsuffixed counterpart. Real project manifests must keep their normal names.
 
 ### Reporting Bugs
 

@@ -4,6 +4,7 @@ use itertools::Itertools;
 use qlty_analysis::join_path_string;
 use std::{
     ffi::OsStr,
+    fs,
     path::{Component, Path, PathBuf},
     time::Duration,
 };
@@ -107,9 +108,11 @@ impl RepositoryFixture {
     }
 
     pub fn create(&self) {
-        if self.git_dir().exists() {
+        if self.git_dir().exists() || self.backup_dir().exists() {
             self.destroy();
         }
+
+        self.restore_fixture_names(&self.path);
 
         if !self.git_tests {
             return;
@@ -136,12 +139,70 @@ impl RepositoryFixture {
     }
 
     pub fn destroy(&self) {
-        self.reset_git();
-        std::fs::remove_dir_all(&self.git_dir()).unwrap_or_default();
+        if self.git_dir().exists() {
+            self.reset_git();
+            fs::remove_dir_all(self.git_dir()).unwrap_or_default();
+        }
+
+        if self.backup_dir().exists() {
+            self.restore_backups(&self.backup_dir());
+            fs::remove_dir_all(self.backup_dir()).unwrap();
+        }
+    }
+
+    fn restore_fixture_names(&self, directory: &Path) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let file_type = entry.file_type().unwrap();
+            if file_type.is_dir() {
+                self.restore_fixture_names(&path);
+            } else if file_type.is_file() && path.extension() == Some(OsStr::new("fixture")) {
+                let destination = path.with_extension("");
+                assert!(!destination.exists());
+                let backup = self
+                    .backup_dir()
+                    .join(path.strip_prefix(&self.path).unwrap());
+                fs::create_dir_all(backup.parent().unwrap()).unwrap();
+                fs::rename(&path, &backup).unwrap();
+                fs::copy(backup, destination).unwrap();
+            }
+        }
+    }
+
+    fn restore_backups(&self, directory: &Path) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                self.restore_backups(&path);
+            } else {
+                let destination = self
+                    .path
+                    .join(path.strip_prefix(self.backup_dir()).unwrap());
+                let working_file = destination.with_extension("");
+                if working_file.exists() {
+                    fs::remove_file(working_file).unwrap();
+                }
+                // Preserve fixtures restored or edited after an interrupted run.
+                if !destination.exists() {
+                    fs::create_dir_all(destination.parent().unwrap()).unwrap();
+                    fs::rename(path, destination).unwrap();
+                }
+            }
+        }
     }
 
     fn reset_git(&self) {
         if !self.git_tests {
+            return;
+        }
+
+        if git2::Repository::open(&self.path)
+            .unwrap()
+            .is_empty()
+            .unwrap()
+        {
             return;
         }
 
@@ -156,6 +217,10 @@ impl RepositoryFixture {
         self.path.join(".git")
     }
 
+    fn backup_dir(&self) -> PathBuf {
+        self.path.with_extension("fixture-backup")
+    }
+
     fn get_shell_and_flag() -> (&'static str, &'static str) {
         if cfg!(windows) {
             ("cmd", "/c")
@@ -168,5 +233,172 @@ impl RepositoryFixture {
 impl Drop for RepositoryFixture {
     fn drop(&mut self) {
         self.destroy();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, mem::forget, panic::catch_unwind};
+
+    use super::RepositoryFixture;
+
+    #[test]
+    fn restores_nested_manifests_before_git_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("Gemfile.lock.fixture"), "root dependency\n").unwrap();
+        fs::write(
+            root.join("nested/Cargo.toml.fixture"),
+            "nested dependency\n",
+        )
+        .unwrap();
+
+        let _fixture = RepositoryFixture::setup(root, false, true);
+
+        assert_eq!(
+            fs::read_to_string(root.join("Gemfile.lock")).unwrap(),
+            "root dependency\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("nested/Cargo.toml")).unwrap(),
+            "nested dependency\n"
+        );
+        assert!(!root.join("nested/Cargo.toml.fixture").exists());
+        assert!(git2::Repository::open(root)
+            .unwrap()
+            .head()
+            .unwrap()
+            .peel_to_tree()
+            .unwrap()
+            .get_path(std::path::Path::new("nested/Cargo.toml"))
+            .is_ok());
+    }
+
+    #[test]
+    fn restores_original_fixtures_on_drop() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("Gemfile.lock.fixture"), "root dependency\n").unwrap();
+        fs::write(
+            root.join("nested/Cargo.toml.fixture"),
+            "nested dependency\n",
+        )
+        .unwrap();
+        let fixture = RepositoryFixture::setup(root, false, true);
+        fs::write(root.join("nested/Cargo.toml"), "changed during test\n").unwrap();
+
+        drop(fixture);
+
+        assert_eq!(
+            fs::read_to_string(root.join("Gemfile.lock.fixture")).unwrap(),
+            "root dependency\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("nested/Cargo.toml.fixture")).unwrap(),
+            "nested dependency\n"
+        );
+        assert!(!root.join("Gemfile.lock").exists());
+        assert!(!root.join("nested/Cargo.toml").exists());
+        assert!(!root.join(".git").exists());
+    }
+
+    #[test]
+    fn recovers_fixtures_after_interruption() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("nested/Cargo.toml.fixture"), "original\n").unwrap();
+        forget(RepositoryFixture::setup(root, false, true));
+        fs::write(root.join("nested/Cargo.toml"), "interrupted changes\n").unwrap();
+
+        let fixture = RepositoryFixture::setup(root, false, true);
+        drop(fixture);
+
+        assert_eq!(
+            fs::read_to_string(root.join("nested/Cargo.toml.fixture")).unwrap(),
+            "original\n"
+        );
+        assert!(!root.join("nested/Cargo.toml").exists());
+        assert!(!root.join(".git").exists());
+    }
+
+    #[test]
+    fn recovers_pristine_fixtures_after_interruption_without_git() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(root.join("package.json.fixture"), "original\n").unwrap();
+        forget(RepositoryFixture::setup(root, false, false));
+        fs::write(root.join("package.json"), "interrupted changes\n").unwrap();
+
+        let _fixture = RepositoryFixture::setup(root, false, false);
+
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            "original\n"
+        );
+    }
+
+    #[test]
+    fn preserves_fixtures_restored_after_interruption() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(root.join("Cargo.toml.fixture"), "original\n").unwrap();
+        forget(RepositoryFixture::setup(root, false, true));
+        fs::write(root.join("Cargo.toml.fixture"), "restored and edited\n").unwrap();
+
+        let _fixture = RepositoryFixture::setup(root, false, true);
+
+        assert_eq!(
+            fs::read_to_string(root.join("Cargo.toml")).unwrap(),
+            "restored and edited\n"
+        );
+    }
+
+    #[test]
+    fn restores_stored_names_after_failure_without_git() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(root.join("package.json.fixture"), "{}\n").unwrap();
+
+        let result = catch_unwind(|| {
+            let _fixture = RepositoryFixture::setup(root, false, false);
+            assert!(root.join("package.json").exists());
+            assert!(!root.join("package.json.fixture").exists());
+            panic!("test failure");
+        });
+
+        assert_eq!(
+            result.unwrap_err().downcast_ref::<&str>(),
+            Some(&"test failure")
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("package.json.fixture")).unwrap(),
+            "{}\n"
+        );
+        assert!(!root.join("package.json").exists());
+        assert!(!root.join(".git").exists());
+    }
+
+    #[test]
+    fn rejects_a_fixture_that_would_overwrite_an_existing_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(root.join("Cargo.toml.fixture"), "fixture\n").unwrap();
+        fs::write(root.join("Cargo.toml"), "existing\n").unwrap();
+
+        let result = catch_unwind(|| RepositoryFixture::setup(root, false, true));
+
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read_to_string(root.join("Cargo.toml")).unwrap(),
+            "existing\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("Cargo.toml.fixture")).unwrap(),
+            "fixture\n"
+        );
+        assert!(!root.join(".git").exists());
     }
 }
