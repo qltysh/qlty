@@ -96,6 +96,21 @@ const testCreationFilter = (input: string) => (file: string) => {
   return true;
 };
 
+const restoreFixtureNames = (directory: string) => {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const source = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      restoreFixtureNames(source);
+    } else if (entry.isFile() && entry.name.endsWith(".fixture")) {
+      const destination = source.slice(0, -".fixture".length);
+      if (fs.existsSync(destination)) {
+        throw new Error(`Fixture would overwrite ${destination}`);
+      }
+      fs.renameSync(source, destination);
+    }
+  }
+};
+
 export class QltyDriver {
   fixturesDir: string;
   sandboxPath: string;
@@ -115,16 +130,7 @@ export class QltyDriver {
     this.debug = Debug(`qlty:${linterName}`);
   }
 
-  async setUp(input: string) {
-    fs.mkdirSync(path.resolve(this.sandboxPath, TEMP_SUBDIR), {
-      recursive: true,
-    });
-    this.debug(
-      "Created sandbox %s from %s",
-      this.sandboxPath,
-      this.fixturesDir,
-    );
-
+  copyFixture(input: string) {
     const input_path = path.join(this.fixturesDir, input);
 
     // Copy contents of input if it is a directory, otherwise copy the input file
@@ -139,6 +145,21 @@ export class QltyDriver {
         filter: testCreationFilter(input),
       });
     }
+
+    restoreFixtureNames(this.sandboxPath);
+  }
+
+  async setUp(input: string) {
+    fs.mkdirSync(path.resolve(this.sandboxPath, TEMP_SUBDIR), {
+      recursive: true,
+    });
+    this.debug(
+      "Created sandbox %s from %s",
+      this.sandboxPath,
+      this.fixturesDir,
+    );
+
+    this.copyFixture(input);
 
     if (!fs.existsSync(path.resolve(path.resolve(this.sandboxPath, ".qlty")))) {
       fs.mkdirSync(path.resolve(this.sandboxPath, ".qlty"), {});
