@@ -155,6 +155,23 @@ Create the "fixtures" directory structure if one does not exist as well as:
 - a \_\_snapshots\_\_ directory containing snaphotted output from a plugin run against the fixture file created above.
 - in the snaphost directory, a snapshot file for each version / file named e.g. `basic_v0.2.2.shot` where the version matches the plugin version you're testing against.
 
+Store dependency manifests and lockfiles in fixtures with a `.fixture` suffix,
+such as `Cargo.toml.fixture`, `Cargo.lock.fixture`, or `package.json.fixture`.
+These files describe test inputs, including deliberately vulnerable dependencies,
+not the dependencies of Qlty itself. The suffix keeps them from being recognized
+as project manifests by dependency scanners.
+
+The test harness copies the selected fixture into a sandbox and removes the
+suffix there before initializing Git or running Qlty. This applies to nested
+files and shared manifests alongside single-file test inputs. Keep the contents
+and references inside those files unchanged; the tools see their original names.
+Do not store both a suffixed file and its unsuffixed counterpart.
+
+`tests/driver.test.ts` checks that manifests for the fixture ecosystems use this
+convention. Extend its filename patterns when adding another dependency
+ecosystem. Real dependencies, including the plugin test harness's own
+`package.json` and `package-lock.json`, must keep their normal names.
+
 ### Running tests
 
 Once that is setup you can run `npm test` to run the test suite or `npm test MY_PLUGIN` to run tests for a specific plugin.
