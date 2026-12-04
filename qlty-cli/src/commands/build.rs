@@ -287,6 +287,7 @@ impl Build {
                 Ok(token) => Some(token),
                 Err(err) => {
                     warn!("Failed to get auth token: {}", err);
+                    eprintln!("Running without AI fixes: {:#}", err);
                     None
                 }
             };
