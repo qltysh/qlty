@@ -88,7 +88,7 @@ jobs:
 
       - name: Create release tag via GitHub API
         id: tag
-        uses: octokit/request-action@05a2312de9f8207044c4c9e41fe19703986acc13
+        uses: octokit/request-action@v3.0.0
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
         with:
