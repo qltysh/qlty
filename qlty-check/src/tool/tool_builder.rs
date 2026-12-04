@@ -223,7 +223,7 @@ mod test {
         let plugin = rust_plugin();
         let builder = ToolBuilder {
             toolchain_file_version: |root| {
-                rust::toolchain_file_version(root, |_| rust::ReleaseStatus::Published)
+                rust::toolchain_file_version(root, |_| false, |_| rust::ReleaseStatus::Published)
             },
             ..ToolBuilder::new(config, root, "clippy", &plugin)
         };
