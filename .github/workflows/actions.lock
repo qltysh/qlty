@@ -61,7 +61,7 @@ workflows:
         - 'actions/download-artifact@v4.3.0'
         - 'aws-actions/configure-aws-credentials@v5.0.0'
         - 'jaxxstorm/action-install-gh-release@v2.1.0'
-        - 'octokit/request-action@05a2312de9f8207044c4c9e41fe19703986acc13'
+        - 'octokit/request-action@v3.0.0'
     '.github/workflows/release_installer.yml':
         - 'actions/attest-build-provenance@v3.0.0'
         - 'actions/checkout@v5.0.0'
@@ -182,9 +182,9 @@ dependencies:
         commit: 'sha1-6096f2a2bbfee498ced520b6922ac2c06e990ed2'
         owner_id: 1622940
         repo_id: 265029375
-    'octokit/request-action@05a2312de9f8207044c4c9e41fe19703986acc13':
-        ref: 'main'
-        commit: 'sha1-05a2312de9f8207044c4c9e41fe19703986acc13'
+    'octokit/request-action@v3.0.0':
+        ref: 'v3.0.0'
+        commit: 'sha1-b91aabaa861c777dcdb14e2387e30eddf04619ae'
         owner_id: 3430433
         repo_id: 213507602
     'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6':
