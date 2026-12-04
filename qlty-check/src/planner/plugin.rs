@@ -47,9 +47,14 @@ impl PluginPlanner {
             None => None,
         };
 
-        let tool = ToolBuilder::new(&planner.config, plugin_name, &plugin)
-            .build_tool()
-            .context("Failed to build tool")?;
+        let tool = ToolBuilder::new(
+            &planner.config,
+            &planner.workspace.root,
+            plugin_name,
+            &plugin,
+        )
+        .build_tool()
+        .context("Failed to build tool")?;
 
         let workspace_entry_finder_builder = planner
             .workspace_entry_finder_builder
