@@ -56,50 +56,63 @@ impl Tool for Rust {
 impl Rust {
     fn download(&self) -> Download {
         // https://forge.rust-lang.org/infra/other-installation-methods.html#standalone-installers
+        let systems = [
+            ("x86_64-apple-darwin", Cpu::X86_64, OperatingSystem::MacOS),
+            ("aarch64-apple-darwin", Cpu::Aarch64, OperatingSystem::MacOS),
+            (
+                "x86_64-unknown-linux-gnu",
+                Cpu::X86_64,
+                OperatingSystem::Linux,
+            ),
+            (
+                "aarch64-unknown-linux-gnu",
+                Cpu::Aarch64,
+                OperatingSystem::Linux,
+            ),
+            (
+                "x86_64-pc-windows-msvc",
+                Cpu::X86_64,
+                OperatingSystem::Windows,
+            ),
+            (
+                "aarch64-pc-windows-msvc",
+                Cpu::Aarch64,
+                OperatingSystem::Windows,
+            ),
+        ]
+        .into_iter()
+        .map(|(target, cpu, os)| System {
+            url: format!(
+                "https://static.rust-lang.org/dist/{}-{}.tar.gz",
+                self.archive_prefix(),
+                target
+            ),
+            cpu,
+            os,
+        })
+        .collect();
+
         Download::new(
             &DownloadDef {
                 strip_components: 2,
-                systems: vec![System {
-                    url: "https://static.rust-lang.org/dist/rust-${version}-x86_64-apple-darwin.tar.gz"
-                        .to_string(),
-                    cpu: Cpu::X86_64,
-                    os: OperatingSystem::MacOS,
-                },
-                System {
-                    url: "https://static.rust-lang.org/dist/rust-${version}-aarch64-apple-darwin.tar.gz"
-                        .to_string(),
-                    cpu: Cpu::Aarch64,
-                    os: OperatingSystem::MacOS,
-                },
-                System {
-                    url: "https://static.rust-lang.org/dist/rust-${version}-x86_64-unknown-linux-gnu.tar.gz"
-                        .to_string(),
-                    cpu: Cpu::X86_64,
-                    os: OperatingSystem::Linux,
-                },
-                System {
-                    url: "https://static.rust-lang.org/dist/rust-${version}-aarch64-unknown-linux-gnu.tar.gz"
-                        .to_string(),
-                    cpu: Cpu::Aarch64,
-                    os: OperatingSystem::Linux,
-                },
-                System {
-                    url: "https://static.rust-lang.org/dist/rust-${version}-x86_64-pc-windows-msvc.tar.gz"
-                        .to_string(),
-                    cpu: Cpu::X86_64,
-                    os: OperatingSystem::Windows,
-                },
-                System {
-                    url: "https://static.rust-lang.org/dist/rust-${version}-aarch64-pc-windows-msvc.tar.gz"
-                        .to_string(),
-                    cpu: Cpu::Aarch64,
-                    os: OperatingSystem::Windows,
-                }],
+                systems,
                 ..Default::default()
             },
             &self.name(),
             &self.version,
         )
+    }
+
+    // A dated nightly or beta such as nightly-2026-11-01 is published under its date.
+    fn archive_prefix(&self) -> String {
+        ["nightly", "beta"]
+            .iter()
+            .find_map(|channel| {
+                self.version
+                    .strip_prefix(&format!("{channel}-"))
+                    .map(|date| format!("{date}/rust-{channel}"))
+            })
+            .unwrap_or_else(|| "rust-${version}".to_string())
     }
 
     fn version_is_numeric(&self) -> bool {
@@ -170,5 +183,66 @@ impl Tool for RustPackage {
 
     fn plugin(&self) -> Option<PluginDef> {
         Some(self.plugin.clone())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn release_download_url() {
+        let rust = Rust {
+            version: "1.85.1".to_string(),
+        };
+        assert!(rust
+            .download()
+            .url()
+            .unwrap()
+            .starts_with("https://static.rust-lang.org/dist/rust-1.85.1-"));
+    }
+
+    #[test]
+    fn dated_nightly_download_url() {
+        let rust = Rust {
+            version: "nightly-2026-11-01".to_string(),
+        };
+        assert!(rust
+            .download()
+            .url()
+            .unwrap()
+            .starts_with("https://static.rust-lang.org/dist/2026-11-01/rust-nightly-"));
+    }
+
+    #[test]
+    fn release_archive_prefix() {
+        let rust = Rust {
+            version: "1.85.1".to_string(),
+        };
+        assert_eq!(rust.archive_prefix(), "rust-${version}");
+    }
+
+    #[test]
+    fn dated_nightly_archive_prefix() {
+        let rust = Rust {
+            version: "nightly-2026-11-01".to_string(),
+        };
+        assert_eq!(rust.archive_prefix(), "2026-11-01/rust-nightly");
+    }
+
+    #[test]
+    fn dated_beta_archive_prefix() {
+        let rust = Rust {
+            version: "beta-2025-11-01".to_string(),
+        };
+        assert_eq!(rust.archive_prefix(), "2025-11-01/rust-beta");
+    }
+
+    #[test]
+    fn download_url_names_a_tarball() {
+        let rust = Rust {
+            version: "nightly-2026-11-01".to_string(),
+        };
+        assert!(rust.download().url().unwrap().ends_with(".tar.gz"));
     }
 }
