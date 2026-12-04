@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### New
+
+- Experimental: clippy and rustfmt run on the Rust version named in the project's `rust-toolchain.toml` or `rust-toolchain` file at the repository root, so their results match `cargo clippy` and `cargo fmt`. A release such as `1.85.1` or a dated nightly such as `nightly-2026-11-01` is used as written. `1.85` means `1.85.0`. `stable`, `beta` and an undated `nightly` use Qlty's default Rust and log a message. Other channels, versions older than Rust 1.77 and versions that aren't published, including a dated nightly without clippy or rustfmt, also use the default and print a warning. A machine that can't reach static.rust-lang.org needs the toolchain file's Rust already installed, or a `rust` pin. A `rust` pin under `[runtimes.enabled]` in `qlty.toml` still wins. Projects with a toolchain file and no pin may see new or renamed clippy issues and formatting changes after upgrading; pin `rust = "1.77.2"` to keep the previous behavior (#3074)
+
 ### Fixed
 
 - Download a dated Rust nightly or beta pinned under `[runtimes.enabled]`, such as `rust = "nightly-2026-11-01"`, from its date directory on static.rust-lang.org. The install failed with a 404 before (#3080)

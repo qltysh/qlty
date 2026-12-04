@@ -43,6 +43,11 @@ pub fn get(url: &str) -> Result<ureq::Request> {
     Ok(AGENT.get(url))
 }
 
+pub fn head(url: &str) -> Result<ureq::Request> {
+    validate_https_url(url)?;
+    Ok(AGENT.head(url))
+}
+
 pub fn post(url: &str) -> Result<ureq::Request> {
     validate_https_url(url)?;
     Ok(AGENT.post(url))
@@ -80,6 +85,13 @@ mod tests {
         setup_crypto_provider();
         let request = get("https://example.com").unwrap();
         assert_eq!(request.url(), "https://example.com");
+    }
+
+    #[test]
+    fn test_head_creates_request() {
+        setup_crypto_provider();
+        let request = head("https://example.com").unwrap();
+        assert_eq!(request.method(), "HEAD");
     }
 
     #[test]
