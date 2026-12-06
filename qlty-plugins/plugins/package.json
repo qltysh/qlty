@@ -15,7 +15,7 @@
     "jest-specific-snapshot": "8.0.0",
     "simple-git": "3.27.0",
     "toml": "3.0.0",
-    "ts-jest": "29.2.5",
+    "ts-jest": "29.4.15",
     "ts-node": "10.9.2",
     "tsconfig-paths": "4.2.0",
     "typescript": "5.7.2"
