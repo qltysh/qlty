@@ -1,4 +1,4 @@
-use crate::auth::{load_or_retrieve_auth_token, store_auth_token};
+use crate::auth::{env_token, login_via_browser, store_auth_token};
 use crate::{Arguments, CommandError, CommandSuccess};
 use anyhow::{Context, Result};
 use clap::Args;
@@ -32,9 +32,20 @@ impl Login {
             eprintln!("{}", style("Token saved successfully.").green());
             return CommandSuccess::ok();
         }
-        load_or_retrieve_auth_token()?;
+        browser_login(env_token(), login_via_browser)?;
         CommandSuccess::ok()
     }
+}
+
+fn browser_login(env_token: Option<String>, login: impl Fn() -> Result<String>) -> Result<()> {
+    if env_token.is_some() {
+        eprintln!(
+            "QLTY_TOKEN is set, so the CLI uses it instead of a saved login. Unset QLTY_TOKEN to log in."
+        );
+        return Ok(());
+    }
+    login()?;
+    Ok(())
 }
 
 fn checked_token(token: &str) -> Result<&str, CommandError> {
@@ -48,6 +59,29 @@ fn checked_token(token: &str) -> Result<&str, CommandError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn skips_browser_login_when_qlty_token_is_set() {
+        let logins = Cell::new(0);
+        browser_login(Some("qltyp_from_env".to_string()), || {
+            logins.set(logins.get() + 1);
+            Ok("qltyp_new".to_string())
+        })
+        .unwrap();
+        assert_eq!(logins.get(), 0);
+    }
+
+    #[test]
+    fn runs_browser_login_without_qlty_token() {
+        let logins = Cell::new(0);
+        browser_login(None, || {
+            logins.set(logins.get() + 1);
+            Ok("qltyp_new".to_string())
+        })
+        .unwrap();
+        assert_eq!(logins.get(), 1);
+    }
 
     #[test]
     fn checked_token_trims_line_endings() {
