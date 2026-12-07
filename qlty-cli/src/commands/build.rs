@@ -340,7 +340,7 @@ impl Build {
             }),
             reference,
             backfill: self.backfill,
-            config_generated: env::var("GENERATED_CONFIG")
+            config_generated: env::var("QLTY_CONFIG_GENERATED")
                 .ok()
                 .and_then(|value| value.parse().ok()),
             revision_oid: env::var("QLTY_REVISION_OID").unwrap_or_default(),

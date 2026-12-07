@@ -3,4 +3,4 @@ bin.name = "qlty"
 status.code = 0
 
 [env.add]
-GENERATED_CONFIG = "false"
+QLTY_CONFIG_GENERATED = "false"

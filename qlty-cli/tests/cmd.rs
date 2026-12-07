@@ -274,6 +274,32 @@ fn build_tests() {
 }
 
 #[test]
+fn build_ignores_unprefixed_generated_config() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    fs::create_dir(root.join(".qlty")).unwrap();
+    fs::write(root.join(".qlty/qlty.toml"), "config_version = \"0\"").unwrap();
+    let _repo = qlty_test_utilities::git::init(root);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_qlty"))
+        .current_dir(root)
+        .env("QLTY_TELEMETRY", "off")
+        .env("GENERATED_CONFIG", "true")
+        .env_remove("QLTY_CONFIG_GENERATED")
+        .args(["build", "--output-path", "report", "--no-upgrade-check"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", command_output(&output));
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("report/metadata.json")).unwrap()).unwrap();
+    assert!(metadata
+        .as_object()
+        .unwrap()
+        .get("configGenerated")
+        .is_none());
+}
+
+#[test]
 fn init_tests() {
     setup_and_run_test_cases("tests/cmd/init/*.toml");
 }
