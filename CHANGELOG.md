@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.678.0 (2026-12-07)
+
+### Improved
+
+- Log in through a one-time code exchanged with PKCE in the hidden `qlty auth login` command (#3082)
+
 ## v0.677.0 (2026-12-02)
 
 ### Fixed
