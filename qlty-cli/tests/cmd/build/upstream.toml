@@ -1,3 +1,6 @@
 args = ["build", "--print"]
 bin.name = "qlty"
 status.code = 0
+
+[env.add]
+GENERATED_CONFIG = "false"

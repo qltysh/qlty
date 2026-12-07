@@ -5,6 +5,7 @@
     "result": "ANALYSIS_RESULT_SUCCESS",
     "backfill": true,
     "filesAnalyzed": 2,
+    "configGenerated": true,
     "startTime": "[..]",
     "finishTime": "[..]",
     "commitMessage": "initial/n",

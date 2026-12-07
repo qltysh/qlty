@@ -30,6 +30,8 @@ pub struct Metadata {
     pub repository_clone_url: ::prost::alloc::string::String,
     #[prost(uint32, optional, tag="12")]
     pub files_analyzed: ::core::option::Option<u32>,
+    #[prost(bool, optional, tag="27")]
+    pub config_generated: ::core::option::Option<bool>,
     #[prost(message, optional, tag="8")]
     pub start_time: ::core::option::Option<::pbjson_types::Timestamp>,
     #[prost(message, optional, tag="9")]

@@ -340,6 +340,9 @@ impl Build {
             }),
             reference,
             backfill: self.backfill,
+            config_generated: env::var("GENERATED_CONFIG")
+                .ok()
+                .and_then(|value| value.parse().ok()),
             revision_oid: env::var("QLTY_REVISION_OID").unwrap_or_default(),
             branch,
             repository_clone_url: env::var("QLTY_REPOSITORY_CLONE_URL").unwrap_or_default(),
