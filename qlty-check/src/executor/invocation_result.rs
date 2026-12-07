@@ -9,6 +9,7 @@ use chrono::prelude::*;
 use qlty_analysis::utils::fs::path_to_string;
 use qlty_config::{
     config::{IssueMode, OutputDestination, OutputMissing, TargetType},
+    env::bool_var,
     version::QLTY_VERSION,
 };
 use qlty_types::analysis::v1::{
@@ -55,13 +56,7 @@ fn scrub_env_values(env: HashMap<String, String>) -> HashMap<String, String> {
 }
 
 pub(crate) fn insecure_flag_enabled(name: &str) -> bool {
-    match std::env::var(name) {
-        Ok(value) => {
-            let normalized = value.trim().to_ascii_lowercase();
-            normalized == "1" || normalized == "true"
-        }
-        Err(_) => false,
-    }
+    bool_var(name).unwrap_or(false)
 }
 
 impl InvocationResult {

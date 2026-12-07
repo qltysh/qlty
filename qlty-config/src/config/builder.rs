@@ -1,6 +1,7 @@
 use super::exclude::Exclude;
 use super::EnabledPlugin;
 use crate::config::{Match, Set, Triage};
+use crate::env::bool_var;
 use crate::sources::SourcesList;
 use crate::{warn_once, Library, QltyConfig};
 use crate::{workspace::Workspace, TomlMerge};
@@ -11,7 +12,6 @@ use qlty_types::level_from_str;
 use serde::de::IntoDeserializer;
 use serde_json::Value as JsonValue;
 use std::collections::HashMap;
-use std::env;
 use std::path::Path;
 use toml::{map::Map, Value};
 use tracing::{debug, trace, warn};
@@ -348,7 +348,7 @@ impl Builder {
     }
 
     fn warn_on_unexpected_config(config: &Config) {
-        if Self::config_validation_disabled() {
+        if bool_var("QLTY_DISABLE_CONFIG_VALIDATION").unwrap_or(false) {
             return;
         }
 
@@ -378,16 +378,6 @@ impl Builder {
 
         if let Err(error) = warning_result {
             trace!("Failed to inspect unexpected config entries: {}", error);
-        }
-    }
-
-    fn config_validation_disabled() -> bool {
-        match env::var("QLTY_DISABLE_CONFIG_VALIDATION") {
-            Ok(value) => {
-                let normalized = value.trim().to_ascii_lowercase();
-                normalized == "1" || normalized == "true"
-            }
-            Err(_) => false,
         }
     }
 
