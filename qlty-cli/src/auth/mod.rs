@@ -4,7 +4,10 @@ use anyhow::{Error, Result};
 use auth_flow::{launch_login_server, wait_for_login, AppState};
 use console::style;
 use credentials::read_token;
-pub use credentials::{delete_token as clear_auth_token, write_token as store_auth_token};
+pub use credentials::{
+    delete_token as clear_auth_token, is_missing as is_missing_login,
+    write_token as store_auth_token,
+};
 use qlty_cloud::InvalidTokenCharacterError;
 use std::{env, io::IsTerminal as _, thread, time::Duration};
 use tracing::{info, warn};
@@ -33,6 +36,10 @@ pub fn load_or_retrieve_auth_token() -> Result<String> {
 
 pub fn login_via_browser() -> Result<String> {
     auth_via_browser(BrowserFallback::PrintUrl).map(|token| token.trim().to_string())
+}
+
+pub fn has_saved_login() -> bool {
+    !matches!(read_token(), Err(err) if is_missing_login(&err))
 }
 
 pub fn env_token() -> Option<String> {

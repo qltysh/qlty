@@ -25,6 +25,13 @@ pub fn delete_token() -> Result<()> {
         .with_context(|| "Failed to delete access token".to_string())
 }
 
+pub fn is_missing(err: &anyhow::Error) -> bool {
+    matches!(
+        err.downcast_ref::<keyring::Error>(),
+        Some(keyring::Error::NoEntry)
+    )
+}
+
 #[allow(dead_code)]
 pub fn set_mock_entry(entry: Arc<Entry>) {
     *ENTRY.lock().unwrap() = Some(entry);
