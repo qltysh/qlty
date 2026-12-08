@@ -39,7 +39,11 @@ pub fn login_via_browser() -> Result<String> {
 }
 
 pub fn has_saved_login() -> bool {
-    !matches!(read_token(), Err(err) if is_missing_login(&err))
+    saved_login(read_token())
+}
+
+fn saved_login(read: Result<String>) -> bool {
+    !matches!(read, Err(err) if is_missing_login(&err))
 }
 
 pub fn env_token() -> Option<String> {
@@ -142,8 +146,29 @@ fn open_login_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::bail;
+    use anyhow::{bail, Context};
     use std::cell::Cell;
+
+    #[test]
+    fn saved_login_when_token_is_read() {
+        assert!(saved_login(Ok("qltyp_saved".to_string())));
+    }
+
+    #[test]
+    fn no_saved_login_when_credential_is_missing() {
+        let read: Result<String> =
+            Err(keyring::Error::NoEntry).context("Failed to get access token");
+        assert!(!saved_login(read));
+    }
+
+    #[test]
+    fn saved_login_when_credential_storage_fails() {
+        let read: Result<String> = Err(keyring::Error::NoStorageAccess(
+            std::io::Error::other("keychain locked").into(),
+        ))
+        .context("Failed to get access token");
+        assert!(saved_login(read));
+    }
 
     fn unauthorized() -> Error {
         ureq::Error::Status(401, ureq::Response::new(401, "Unauthorized", "").unwrap()).into()
