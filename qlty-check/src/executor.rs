@@ -190,8 +190,12 @@ impl Executor {
             staging_area: self.plan.staging_area.clone(),
         }));
 
-        if self.plan.ai_enabled {
-            transformers.push(Box::new(Fixer::new(&self.plan, self.progress.clone())));
+        let fixer = self
+            .plan
+            .ai_enabled
+            .then(|| Fixer::new(&self.plan, self.progress.clone()));
+        if let Some(fixer) = &fixer {
+            transformers.push(Box::new(fixer.clone()));
         }
 
         if !self.plan.invocations.is_empty() {
@@ -229,7 +233,9 @@ impl Executor {
             bail!("{}", Self::format_max_issues_error(&issues));
         }
 
-        Ok(Results::new(messages, invocations, issues, formatted))
+        let mut results = Results::new(messages, invocations, issues, formatted);
+        results.ai_token_rejected = fixer.is_some_and(|fixer| fixer.token_rejected());
+        Ok(results)
     }
 
     fn install_tool(name: String, tool: Box<dyn Tool>, progress: Progress) -> Result<()> {

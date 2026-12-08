@@ -14,6 +14,7 @@ pub struct Results {
     pub invocations: Vec<InvocationResult>,
     pub issues: Vec<Issue>,
     pub formatted: Vec<FormattedFile>,
+    pub ai_token_rejected: bool,
 }
 
 #[derive(Hash, Eq, PartialEq, Debug, Clone)]
@@ -34,6 +35,7 @@ impl Results {
             issues,
             formatted,
             invocations,
+            ai_token_rejected: false,
         }
     }
 }
