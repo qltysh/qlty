@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Error, Result};
 use keyring::Entry;
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -25,7 +25,7 @@ pub fn delete_token() -> Result<()> {
         .with_context(|| "Failed to delete access token".to_string())
 }
 
-pub fn is_missing(err: &anyhow::Error) -> bool {
+pub fn is_missing(err: &Error) -> bool {
     matches!(
         err.downcast_ref::<keyring::Error>(),
         Some(keyring::Error::NoEntry)

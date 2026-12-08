@@ -54,6 +54,7 @@ fn user_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::anyhow;
 
     fn unauthorized() -> Result<ureq::Response, ureq::Error> {
         Err(ureq::Error::Status(
@@ -74,9 +75,7 @@ mod tests {
     #[test]
     fn shows_login_error_when_login_is_saved() {
         let err = token_error(
-            anyhow::anyhow!(
-                "Couldn't reach Qlty Cloud to check your login. Your login is still saved."
-            ),
+            anyhow!("Couldn't reach Qlty Cloud to check your login. Your login is still saved."),
             true,
         );
         assert_eq!(
@@ -87,7 +86,7 @@ mod tests {
 
     #[test]
     fn shows_login_error_under_no_saved_login() {
-        let err = token_error(anyhow::anyhow!("Login was canceled in the browser."), false);
+        let err = token_error(anyhow!("Login was canceled in the browser."), false);
         assert_eq!(
             format!("{err:#}"),
             "No login is saved on this machine: Login was canceled in the browser."
