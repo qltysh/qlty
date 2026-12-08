@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.679.0 (2026-12-08)
+
+### Improved
+
+- Record `QLTY_CONFIG_GENERATED` in the analysis metadata from the hidden `qlty build` command (#3085)
+
 ## v0.678.0 (2026-12-07)
 
 ### Improved
