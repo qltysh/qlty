@@ -300,11 +300,17 @@ impl Download {
             ZipArchive::new(file).map_err(|e| anyhow!("Failed to open zip archive: {}", e))?;
 
         let mut strip_component_count = 0;
-        let strip_component = archive.file_names().count() > 1
-            && archive
+        let strip_component = {
+            let file_names = archive
                 .file_names()
-                .map(|f| Path::new(f).components().next())
-                .all_equal();
+                .collect::<Result<Vec<_>, _>>()
+                .context("Failed to read file names in zip archive")?;
+            file_names.len() > 1
+                && file_names
+                    .iter()
+                    .map(|f| Path::new(f.as_ref()).components().next())
+                    .all_equal()
+        };
 
         if strip_component {
             strip_component_count = 1;
