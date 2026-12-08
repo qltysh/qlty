@@ -3123,6 +3123,9 @@ impl serde::Serialize for Metadata {
         if self.files_analyzed.is_some() {
             len += 1;
         }
+        if self.config_generated.is_some() {
+            len += 1;
+        }
         if self.start_time.is_some() {
             len += 1;
         }
@@ -3201,6 +3204,9 @@ impl serde::Serialize for Metadata {
         if let Some(v) = self.files_analyzed.as_ref() {
             struct_ser.serialize_field("filesAnalyzed", v)?;
         }
+        if let Some(v) = self.config_generated.as_ref() {
+            struct_ser.serialize_field("configGenerated", v)?;
+        }
         if let Some(v) = self.start_time.as_ref() {
             struct_ser.serialize_field("startTime", v)?;
         }
@@ -3267,6 +3273,8 @@ impl<'de> serde::Deserialize<'de> for Metadata {
             "repositoryCloneUrl",
             "files_analyzed",
             "filesAnalyzed",
+            "config_generated",
+            "configGenerated",
             "start_time",
             "startTime",
             "finish_time",
@@ -3306,6 +3314,7 @@ impl<'de> serde::Deserialize<'de> for Metadata {
             RootDirectory,
             RepositoryCloneUrl,
             FilesAnalyzed,
+            ConfigGenerated,
             StartTime,
             FinishTime,
             CommitMessage,
@@ -3352,6 +3361,7 @@ impl<'de> serde::Deserialize<'de> for Metadata {
                             "rootDirectory" | "root_directory" => Ok(GeneratedField::RootDirectory),
                             "repositoryCloneUrl" | "repository_clone_url" => Ok(GeneratedField::RepositoryCloneUrl),
                             "filesAnalyzed" | "files_analyzed" => Ok(GeneratedField::FilesAnalyzed),
+                            "configGenerated" | "config_generated" => Ok(GeneratedField::ConfigGenerated),
                             "startTime" | "start_time" => Ok(GeneratedField::StartTime),
                             "finishTime" | "finish_time" => Ok(GeneratedField::FinishTime),
                             "commitMessage" | "commit_message" => Ok(GeneratedField::CommitMessage),
@@ -3396,6 +3406,7 @@ impl<'de> serde::Deserialize<'de> for Metadata {
                 let mut root_directory__ = None;
                 let mut repository_clone_url__ = None;
                 let mut files_analyzed__ = None;
+                let mut config_generated__ = None;
                 let mut start_time__ = None;
                 let mut finish_time__ = None;
                 let mut commit_message__ = None;
@@ -3495,6 +3506,12 @@ impl<'de> serde::Deserialize<'de> for Metadata {
                                 map_.next_value::<::std::option::Option<::pbjson::private::NumberDeserialize<_>>>()?.map(|x| x.0)
                             ;
                         }
+                        GeneratedField::ConfigGenerated => {
+                            if config_generated__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("configGenerated"));
+                            }
+                            config_generated__ = map_.next_value()?;
+                        }
                         GeneratedField::StartTime => {
                             if start_time__.is_some() {
                                 return Err(serde::de::Error::duplicate_field("startTime"));
@@ -3578,6 +3595,7 @@ impl<'de> serde::Deserialize<'de> for Metadata {
                     root_directory: root_directory__.unwrap_or_default(),
                     repository_clone_url: repository_clone_url__.unwrap_or_default(),
                     files_analyzed: files_analyzed__,
+                    config_generated: config_generated__,
                     start_time: start_time__,
                     finish_time: finish_time__,
                     commit_message: commit_message__.unwrap_or_default(),

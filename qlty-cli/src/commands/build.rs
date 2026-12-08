@@ -10,7 +10,7 @@ use qlty_analysis::{
     workspace_entries::{TargetMode, WorkspaceEntryFinderBuilder},
     Report,
 };
-use qlty_config::{QltyConfig, Workspace};
+use qlty_config::{env::bool_var, QltyConfig, Workspace};
 use qlty_types::analysis::v1::{AnalysisResult, ExecutionVerb, Metadata};
 use rayon::prelude::*;
 use std::{env, path::PathBuf, sync::Arc};
@@ -341,6 +341,7 @@ impl Build {
             }),
             reference,
             backfill: self.backfill,
+            config_generated: bool_var("QLTY_CONFIG_GENERATED"),
             revision_oid: env::var("QLTY_REVISION_OID").unwrap_or_default(),
             branch,
             repository_clone_url: env::var("QLTY_REPOSITORY_CLONE_URL").unwrap_or_default(),

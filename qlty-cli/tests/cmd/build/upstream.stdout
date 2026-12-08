@@ -4,6 +4,7 @@
     "buildId": "[..]",
     "result": "ANALYSIS_RESULT_SUCCESS",
     "filesAnalyzed": 2,
+    "configGenerated": false,
     "startTime": "[..]",
     "finishTime": "[..]",
     "commitMessage": "initial/n",
