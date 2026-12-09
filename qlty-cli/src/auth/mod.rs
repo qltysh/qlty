@@ -4,7 +4,10 @@ use anyhow::{Error, Result};
 use auth_flow::{launch_login_server, wait_for_login, AppState};
 use console::style;
 use credentials::read_token;
-pub use credentials::{delete_token as clear_auth_token, write_token as store_auth_token};
+pub use credentials::{
+    delete_token as clear_auth_token, is_missing as is_missing_login,
+    write_token as store_auth_token,
+};
 use qlty_cloud::InvalidTokenCharacterError;
 use std::{env, io::IsTerminal as _, thread, time::Duration};
 use tracing::{info, warn};
@@ -33,6 +36,14 @@ pub fn load_or_retrieve_auth_token() -> Result<String> {
 
 pub fn login_via_browser() -> Result<String> {
     auth_via_browser(BrowserFallback::PrintUrl).map(|token| token.trim().to_string())
+}
+
+pub fn has_saved_login() -> bool {
+    saved_login(read_token())
+}
+
+fn saved_login(read: Result<String>) -> bool {
+    !matches!(read, Err(err) if is_missing_login(&err))
 }
 
 pub fn env_token() -> Option<String> {
@@ -135,8 +146,29 @@ fn open_login_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::bail;
+    use anyhow::{bail, Context};
     use std::cell::Cell;
+
+    #[test]
+    fn saved_login_when_token_is_read() {
+        assert!(saved_login(Ok("qltyp_saved".to_string())));
+    }
+
+    #[test]
+    fn no_saved_login_when_credential_is_missing() {
+        let read: Result<String> =
+            Err(keyring::Error::NoEntry).context("Failed to get access token");
+        assert!(!saved_login(read));
+    }
+
+    #[test]
+    fn saved_login_when_credential_storage_fails() {
+        let read: Result<String> = Err(keyring::Error::NoStorageAccess(
+            std::io::Error::other("keychain locked").into(),
+        ))
+        .context("Failed to get access token");
+        assert!(saved_login(read));
+    }
 
     fn unauthorized() -> Error {
         ureq::Error::Status(401, ureq::Response::new(401, "Unauthorized", "").unwrap()).into()

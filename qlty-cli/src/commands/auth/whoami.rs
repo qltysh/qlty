@@ -1,8 +1,8 @@
 use crate::{
-    auth::{env_token, load_or_retrieve_auth_token},
+    auth::{env_token, has_saved_login, load_or_retrieve_auth_token},
     Arguments, CommandError, CommandSuccess,
 };
-use anyhow::Result;
+use anyhow::{Error, Result};
 use clap::Args;
 use qlty_cloud::Client;
 #[derive(Args, Debug)]
@@ -24,14 +24,18 @@ impl Whoami {
                     None => return CommandError::err("Email not found"),
                 };
             }
-            Err(_) => {
-                return CommandError::err(
-                    "No access token available. Please login with 'qlty auth login'",
-                );
-            }
+            Err(err) => return Err(token_error(err, has_saved_login()).into()),
         }
 
         CommandSuccess::ok()
+    }
+}
+
+fn token_error(err: Error, saved_login: bool) -> Error {
+    if saved_login {
+        err
+    } else {
+        err.context("No login is saved on this machine")
     }
 }
 
@@ -50,6 +54,7 @@ fn user_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::anyhow;
 
     fn unauthorized() -> Result<ureq::Response, ureq::Error> {
         Err(ureq::Error::Status(
@@ -65,6 +70,27 @@ mod tests {
             Err(CommandError::Unknown { source })
                 if source.to_string() == "Qlty Cloud rejected the token in QLTY_TOKEN"
         ));
+    }
+
+    #[test]
+    fn shows_login_error_when_login_is_saved() {
+        let err = token_error(
+            anyhow!("Couldn't reach Qlty Cloud to check your login. Your login is still saved."),
+            true,
+        );
+        assert_eq!(
+            format!("{err:#}"),
+            "Couldn't reach Qlty Cloud to check your login. Your login is still saved."
+        );
+    }
+
+    #[test]
+    fn shows_login_error_under_no_saved_login() {
+        let err = token_error(anyhow!("Login was canceled in the browser."), false);
+        assert_eq!(
+            format!("{err:#}"),
+            "No login is saved on this machine: Login was canceled in the browser."
+        );
     }
 
     #[test]
