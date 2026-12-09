@@ -300,11 +300,17 @@ impl Download {
             ZipArchive::new(file).map_err(|e| anyhow!("Failed to open zip archive: {}", e))?;
 
         let mut strip_component_count = 0;
-        let strip_component = archive.file_names().count() > 1
-            && archive
+        let strip_component = {
+            let file_names = archive
                 .file_names()
-                .map(|f| Path::new(f).components().next())
-                .all_equal();
+                .collect::<Result<Vec<_>, _>>()
+                .context("Failed to read file names in zip archive")?;
+            file_names.len() > 1
+                && file_names
+                    .iter()
+                    .map(|f| Path::new(f.as_ref()).components().next())
+                    .all_equal()
+        };
 
         if strip_component {
             strip_component_count = 1;
@@ -467,4 +473,80 @@ fn finalize_installation_from_download_result(
     write_to_file(installation);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use std::io::Write;
+    use tempfile::tempdir;
+    use zip::{write::SimpleFileOptions, ZipWriter};
+
+    fn zip_archive(entries: &[(&str, &str)]) -> File {
+        let mut writer = ZipWriter::new(tempfile().unwrap());
+        let options = SimpleFileOptions::default().unix_permissions(0o755);
+        for (name, contents) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(contents.as_bytes()).unwrap();
+        }
+        let mut file = writer.finish().unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file
+    }
+
+    fn download() -> Download {
+        Download::new(&DownloadDef::default(), "tool", "1.0.0")
+    }
+
+    #[test]
+    fn extract_zip_strips_a_shared_root_directory() {
+        let directory = tempdir().unwrap();
+        let archive = zip_archive(&[
+            ("tool-1.0.0/bin/tool", "binary"),
+            ("tool-1.0.0/README", "readme"),
+        ]);
+
+        download().extract_zip(archive, directory.path()).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("bin/tool")).unwrap(),
+            "binary"
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("README")).unwrap(),
+            "readme"
+        );
+    }
+
+    #[test]
+    fn extract_zip_keeps_paths_without_a_shared_root() {
+        let directory = tempdir().unwrap();
+        let archive = zip_archive(&[("tool", "binary"), ("README", "readme")]);
+
+        download().extract_zip(archive, directory.path()).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("tool")).unwrap(),
+            "binary"
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("README")).unwrap(),
+            "readme"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_zip_applies_unix_permissions() {
+        let directory = tempdir().unwrap();
+        let archive = zip_archive(&[("tool", "binary")]);
+
+        download().extract_zip(archive, directory.path()).unwrap();
+
+        let mode = std::fs::metadata(directory.path().join("tool"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755);
+    }
 }
