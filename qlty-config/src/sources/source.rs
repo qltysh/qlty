@@ -159,7 +159,7 @@ pub trait Source: SourceFetch {
             .with_context(|| format!("Could not parse {}", source_file.path.display()))?;
         self.add_context_to_exported_config_paths(&mut contents_toml, source_file);
 
-        Builder::validate_toml(&source_file.path, contents_toml.clone())
+        Builder::validate_toml(source_file.path.display(), contents_toml.clone())
             .with_context(|| SOURCE_PARSE_ERROR)?;
 
         *toml = TomlMerge::merge(toml.clone(), contents_toml).unwrap();

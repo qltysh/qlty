@@ -70,6 +70,18 @@ pub fn has_saved_login() -> bool {
     saved_login(read_token())
 }
 
+pub fn saved_token() -> Result<Option<String>> {
+    saved_token_from(read_token())
+}
+
+fn saved_token_from(read: Result<String>) -> Result<Option<String>> {
+    match read {
+        Ok(token) => Ok(Some(token.trim().to_string())),
+        Err(err) if is_missing_login(&err) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 fn saved_login(read: Result<String>) -> bool {
     !matches!(read, Err(err) if is_missing_login(&err))
 }
@@ -196,6 +208,30 @@ mod tests {
         ))
         .context("Failed to get access token");
         assert!(saved_login(read));
+    }
+
+    #[test]
+    fn saved_token_is_trimmed() {
+        assert_eq!(
+            saved_token_from(Ok(" qltyp_saved\n".to_string())).unwrap(),
+            Some("qltyp_saved".to_string())
+        );
+    }
+
+    #[test]
+    fn no_saved_token_when_credential_is_missing() {
+        let read: Result<String> =
+            Err(keyring::Error::NoEntry).context("Failed to get access token");
+        assert_eq!(saved_token_from(read).unwrap(), None);
+    }
+
+    #[test]
+    fn saved_token_errors_when_credential_storage_fails() {
+        let read: Result<String> = Err(keyring::Error::NoStorageAccess(
+            std::io::Error::other("keychain locked").into(),
+        ))
+        .context("Failed to get access token");
+        assert!(saved_token_from(read).is_err());
     }
 
     fn unauthorized() -> Error {

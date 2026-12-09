@@ -1,0 +1,403 @@
+use std::{env, fmt, io, sync::mpsc, sync::OnceLock, thread, time::Duration};
+
+use console::style;
+use qlty_cloud::InvalidTokenCharacterError;
+use qlty_config::{config::Builder, Workspace};
+use serde::Deserialize;
+use tracing::{debug, info, warn};
+use url::Url;
+
+use crate::auth::saved_token;
+
+const GATE_ENV_VAR: &str = "QLTY_CONNECTED_MODE";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const UNREACHABLE: &str = "Qlty Cloud couldn't be reached.";
+const LOGIN_REJECTED: &str = "Your Qlty Cloud login expired or was deleted.";
+const UNREADABLE: &str = "The CLI couldn't read Qlty Cloud's answer.";
+
+static WARNING: OnceLock<String> = OnceLock::new();
+
+pub fn install() {
+    if env::var(GATE_ENV_VAR).is_ok_and(|value| value == "1") {
+        Builder::load_cloud_config_with(cloud_config);
+    }
+}
+
+pub fn repeat_warning() {
+    if let Some(warning) = WARNING.get() {
+        eprintln!("{warning}");
+    }
+}
+
+fn cloud_config(workspace: &Workspace) -> Option<String> {
+    let repository = origin_repository(workspace)?;
+    let token = match saved_token() {
+        Ok(token) => token?,
+        Err(err) => {
+            debug!("Connected mode is off: the saved login couldn't be read: {err:#}");
+            return None;
+        }
+    };
+
+    match fetch(&repository, &token) {
+        Answer::Config { toml, settings_url } => {
+            info!("Using the analysis config from Qlty Cloud for {repository}");
+            eprintln!(
+                "Using {repository}'s analysis config from Qlty Cloud instead of .qlty/qlty.toml: {settings_url}"
+            );
+            Some(toml)
+        }
+        Answer::NoCloudConfig => None,
+        Answer::Unavailable(reason) => {
+            warn!("Couldn't get the analysis config from Qlty Cloud for {repository}: {reason}");
+            let warning = format!(
+                "{} Couldn't get {repository}'s analysis config from Qlty Cloud, so this run uses .qlty/qlty.toml. {reason}",
+                style("WARNING:").bold().yellow()
+            );
+            eprintln!("{warning}");
+            WARNING.set(warning).ok();
+            None
+        }
+    }
+}
+
+fn origin_repository(workspace: &Workspace) -> Option<GitHubRepository> {
+    let repo = workspace.repo().ok()?;
+    let remote = repo.find_remote("origin").ok()?;
+    GitHubRepository::from_remote_url(remote.url()?)
+}
+
+#[derive(Debug, PartialEq)]
+struct GitHubRepository {
+    owner: String,
+    name: String,
+}
+
+impl GitHubRepository {
+    fn from_remote_url(remote: &str) -> Option<Self> {
+        let url = remote_to_url(remote)?;
+        let host = url.host_str()?.to_ascii_lowercase();
+        if !matches!(host.as_str(), "github.com" | "ssh.github.com") {
+            return None;
+        }
+
+        let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
+        let [owner, name] = segments.as_slice() else {
+            return None;
+        };
+        let name = name.strip_suffix(".git").unwrap_or(name);
+
+        (is_github_name(owner) && is_github_name(name)).then(|| Self {
+            owner: owner.to_string(),
+            name: name.to_string(),
+        })
+    }
+}
+
+impl fmt::Display for GitHubRepository {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.owner, self.name)
+    }
+}
+
+fn remote_to_url(remote: &str) -> Option<Url> {
+    if remote.contains("://") {
+        return Url::parse(remote).ok();
+    }
+
+    let (host, path) = remote.split_once(':')?;
+    Url::parse(&format!("ssh://{host}/{path}")).ok()
+}
+
+fn is_github_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+#[derive(Debug, PartialEq)]
+enum Answer {
+    Config { toml: String, settings_url: String },
+    NoCloudConfig,
+    Unavailable(String),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnalysisConfigResponse {
+    toml: Option<String>,
+    settings_url: String,
+}
+
+fn fetch(repository: &GitHubRepository, token: &str) -> Answer {
+    let client = qlty_cloud::Client::new(None, Some(token.to_string()));
+    let path = format!(
+        "/gh/{}/projects/{}/analysis_config",
+        repository.owner, repository.name
+    );
+
+    let request = match client.get(&path) {
+        Ok(request) => request.timeout(REQUEST_TIMEOUT),
+        Err(err) if err.is::<InvalidTokenCharacterError>() => {
+            return Answer::Unavailable(LOGIN_REJECTED.to_string());
+        }
+        Err(err) => {
+            debug!("Couldn't build the analysis config request: {err:#}");
+            return Answer::Unavailable(UNREACHABLE.to_string());
+        }
+    };
+
+    // ureq's timeout can't interrupt DNS, and its 30-second connect timeout overrides it.
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || sender.send(interpret(request.call())).ok());
+    receiver.recv_timeout(REQUEST_TIMEOUT).unwrap_or_else(|_| {
+        debug!("Qlty Cloud didn't answer within {REQUEST_TIMEOUT:?}");
+        Answer::Unavailable(UNREACHABLE.to_string())
+    })
+}
+
+fn interpret(result: Result<ureq::Response, ureq::Error>) -> Answer {
+    match result {
+        Ok(response) => match response.into_json::<AnalysisConfigResponse>() {
+            Ok(AnalysisConfigResponse {
+                toml: Some(toml),
+                settings_url,
+            }) => Answer::Config { toml, settings_url },
+            Ok(AnalysisConfigResponse { toml: None, .. }) => Answer::NoCloudConfig,
+            Err(err) => body_read_failure(err),
+        },
+        Err(ureq::Error::Status(404, _)) => {
+            debug!("Qlty Cloud has no project this login can read for the origin remote");
+            Answer::NoCloudConfig
+        }
+        Err(ureq::Error::Status(401, _)) => Answer::Unavailable(LOGIN_REJECTED.to_string()),
+        Err(ureq::Error::Status(status, response)) if status < 500 => Answer::Unavailable(
+            error_detail(response)
+                .unwrap_or_else(|| format!("Qlty Cloud refused the request (HTTP {status}).")),
+        ),
+        Err(err) => {
+            debug!("Couldn't reach Qlty Cloud for the analysis config: {err}");
+            Answer::Unavailable(UNREACHABLE.to_string())
+        }
+    }
+}
+
+fn body_read_failure(err: io::Error) -> Answer {
+    debug!("Couldn't read the analysis config answer: {err}");
+    if err.kind() == io::ErrorKind::TimedOut {
+        Answer::Unavailable(UNREACHABLE.to_string())
+    } else {
+        Answer::Unavailable(UNREADABLE.to_string())
+    }
+}
+
+fn error_detail(response: ureq::Response) -> Option<String> {
+    let body = response.into_json::<serde_json::Value>().ok()?;
+    body["errors"][0]["detail"].as_str().map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repository(owner: &str, name: &str) -> Option<GitHubRepository> {
+        Some(GitHubRepository {
+            owner: owner.to_string(),
+            name: name.to_string(),
+        })
+    }
+
+    fn ok(body: &str) -> Result<ureq::Response, ureq::Error> {
+        Ok(ureq::Response::new(200, "OK", body).unwrap())
+    }
+
+    fn status(code: u16, body: &str) -> Result<ureq::Response, ureq::Error> {
+        Err(ureq::Error::Status(
+            code,
+            ureq::Response::new(code, "Error", body).unwrap(),
+        ))
+    }
+
+    #[test]
+    fn test_https_remote() {
+        assert_eq!(
+            GitHubRepository::from_remote_url("https://github.com/acme/app.git"),
+            repository("acme", "app")
+        );
+    }
+
+    #[test]
+    fn test_https_remote_with_credentials_and_trailing_slash() {
+        assert_eq!(
+            GitHubRepository::from_remote_url("https://x-access-token:secret@github.com/acme/app/"),
+            repository("acme", "app")
+        );
+    }
+
+    #[test]
+    fn test_scp_style_remote() {
+        assert_eq!(
+            GitHubRepository::from_remote_url("git@github.com:acme/app.git"),
+            repository("acme", "app")
+        );
+    }
+
+    #[test]
+    fn test_ssh_remote_over_port_443() {
+        assert_eq!(
+            GitHubRepository::from_remote_url("ssh://git@ssh.github.com:443/acme/my.app.git"),
+            repository("acme", "my.app")
+        );
+    }
+
+    #[test]
+    fn test_remote_host_in_capitals() {
+        assert_eq!(
+            GitHubRepository::from_remote_url("git@GitHub.com:acme/app.git"),
+            repository("acme", "app")
+        );
+    }
+
+    #[test]
+    fn test_remote_on_another_host() {
+        assert_eq!(
+            GitHubRepository::from_remote_url("git@gitlab.com:acme/app.git"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_remote_on_a_lookalike_host() {
+        assert_eq!(
+            GitHubRepository::from_remote_url("https://github.com.example.org/acme/app"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_remote_with_extra_path_segments() {
+        assert_eq!(
+            GitHubRepository::from_remote_url("https://github.com/acme/app/tree/main"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_remote_with_a_dot_dot_name() {
+        assert_eq!(
+            GitHubRepository::from_remote_url("https://github.com/acme/%2E%2E"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_local_path_remote() {
+        assert_eq!(GitHubRepository::from_remote_url("/srv/git/app.git"), None);
+    }
+
+    #[test]
+    fn test_answer_with_a_web_config() {
+        assert_eq!(
+            interpret(ok(
+                r#"{"toml":"[[plugin]]\nname = \"eslint\"\n","settingsUrl":"https://qlty.sh/s"}"#
+            )),
+            Answer::Config {
+                toml: "[[plugin]]\nname = \"eslint\"\n".to_string(),
+                settings_url: "https://qlty.sh/s".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn test_answer_with_an_empty_web_config() {
+        assert_eq!(
+            interpret(ok(r#"{"toml":"","settingsUrl":"https://qlty.sh/s"}"#)),
+            Answer::Config {
+                toml: String::new(),
+                settings_url: "https://qlty.sh/s".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn test_answer_without_a_web_config() {
+        assert_eq!(
+            interpret(ok(r#"{"toml":null,"settingsUrl":"https://qlty.sh/s"}"#)),
+            Answer::NoCloudConfig
+        );
+    }
+
+    #[test]
+    fn test_answer_that_cannot_be_read() {
+        assert_eq!(
+            interpret(ok("<html>")),
+            Answer::Unavailable(UNREADABLE.to_string())
+        );
+    }
+
+    #[test]
+    fn test_answer_that_times_out_while_reading() {
+        assert_eq!(
+            body_read_failure(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out reading response"
+            )),
+            Answer::Unavailable(UNREACHABLE.to_string())
+        );
+    }
+
+    #[test]
+    fn test_not_found() {
+        assert_eq!(interpret(status(404, "{}")), Answer::NoCloudConfig);
+    }
+
+    #[test]
+    fn test_bad_request_without_a_reason() {
+        assert_eq!(
+            interpret(status(400, "Bad Request")),
+            Answer::Unavailable("Qlty Cloud refused the request (HTTP 400).".to_string())
+        );
+    }
+
+    #[test]
+    fn test_unauthorized() {
+        assert_eq!(
+            interpret(status(401, "{}")),
+            Answer::Unavailable(LOGIN_REJECTED.to_string())
+        );
+    }
+
+    #[test]
+    fn test_forbidden_with_a_reason() {
+        assert_eq!(
+            interpret(status(
+                403,
+                r#"{"errors":[{"status":"403","title":"Forbidden","detail":"This access token was blocked from the acme workspace by one of its admins."}]}"#
+            )),
+            Answer::Unavailable(
+                "This access token was blocked from the acme workspace by one of its admins."
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn test_token_that_cannot_be_sent() {
+        rustls::crypto::aws_lc_rs::default_provider()
+            .install_default()
+            .ok();
+        assert_eq!(
+            fetch(&repository("acme", "app").unwrap(), "qltyp_bad\ntoken"),
+            Answer::Unavailable(LOGIN_REJECTED.to_string())
+        );
+    }
+
+    #[test]
+    fn test_server_error() {
+        assert_eq!(
+            interpret(status(502, "Bad Gateway")),
+            Answer::Unavailable(UNREACHABLE.to_string())
+        );
+    }
+}

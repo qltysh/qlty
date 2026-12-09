@@ -3,6 +3,7 @@ mod arguments;
 mod attestation;
 pub mod auth;
 mod commands;
+mod connected_mode;
 pub mod docs_export;
 mod errors;
 pub mod exe_name;
@@ -59,6 +60,7 @@ pub fn run_command_line() {
 
     let telemetry = Telemetry::new(&command, start_time, repository_path.clone());
     setup_panic_hook(telemetry.clone());
+    connected_mode::install();
 
     let result = arguments.execute();
     debug!("Command result: {:?}", result);
@@ -154,6 +156,7 @@ fn handle_result(
                 }
             }
 
+            connected_mode::repeat_warning();
             std::process::exit(command_success.exit_code());
         }
         Err(command_error) => {
@@ -207,6 +210,7 @@ fn handle_result(
                 }
             }
 
+            connected_mode::repeat_warning();
             telemetry.track_command_error(&command_error).ok();
             std::process::exit(command_error.exit_code());
         }
