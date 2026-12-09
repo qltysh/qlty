@@ -8,6 +8,7 @@ pub use credentials::{
     delete_token as clear_auth_token, is_missing as is_missing_login,
     write_token as store_auth_token,
 };
+use qlty_check::Settings;
 use qlty_cloud::InvalidTokenCharacterError;
 use std::{env, io::IsTerminal as _, thread, time::Duration};
 use tracing::{info, warn};
@@ -32,6 +33,33 @@ pub fn load_or_retrieve_auth_token() -> Result<String> {
         validate_auth_token,
         || auth_via_browser(BrowserFallback::Fail).map(|token| token.trim().to_string()),
     )
+}
+
+pub fn load_ai_fixes_token(settings: &mut Settings) {
+    set_ai_fixes_token(settings, load_or_retrieve_auth_token());
+}
+
+fn set_ai_fixes_token(settings: &mut Settings, token: Result<String>) {
+    match token {
+        Ok(token) => settings.auth_token = Some(token),
+        Err(err) => {
+            warn!("Failed to get auth token: {}", err);
+            eprintln!("Running without AI fixes: {:#}", err);
+            settings.ai = false;
+        }
+    }
+}
+
+pub fn print_ai_fixes_token_rejected() {
+    eprintln!("{}", ai_fixes_token_rejected_message(env_token().is_some()));
+}
+
+fn ai_fixes_token_rejected_message(token_from_env: bool) -> &'static str {
+    if token_from_env {
+        "Qlty Cloud rejected the token in QLTY_TOKEN, so AI fixes were skipped."
+    } else {
+        "Qlty Cloud rejected your login, so AI fixes were skipped. Run `qlty auth login` to log in again."
+    }
 }
 
 pub fn login_via_browser() -> Result<String> {
@@ -268,6 +296,52 @@ mod tests {
         assert_eq!(
             token_from_env_value(Some(" qltyp_from_env\n".to_string())),
             Some("qltyp_from_env".to_string())
+        );
+    }
+
+    #[test]
+    fn turns_off_ai_fixes_without_token() {
+        let mut settings = Settings {
+            ai: true,
+            ..Default::default()
+        };
+        set_ai_fixes_token(&mut settings, Err(Error::msg("no saved login")));
+        assert!(!settings.ai);
+    }
+
+    #[test]
+    fn keeps_ai_fixes_with_token() {
+        let mut settings = Settings {
+            ai: true,
+            ..Default::default()
+        };
+        set_ai_fixes_token(&mut settings, Ok("qltyp_saved".to_string()));
+        assert!(settings.ai);
+    }
+
+    #[test]
+    fn stores_token_for_ai_fixes() {
+        let mut settings = Settings {
+            ai: true,
+            ..Default::default()
+        };
+        set_ai_fixes_token(&mut settings, Ok("qltyp_saved".to_string()));
+        assert_eq!(settings.auth_token, Some("qltyp_saved".to_string()));
+    }
+
+    #[test]
+    fn rejected_ai_fixes_token_names_qlty_token() {
+        assert_eq!(
+            ai_fixes_token_rejected_message(true),
+            "Qlty Cloud rejected the token in QLTY_TOKEN, so AI fixes were skipped."
+        );
+    }
+
+    #[test]
+    fn rejected_ai_fixes_token_suggests_login() {
+        assert_eq!(
+            ai_fixes_token_rejected_message(false),
+            "Qlty Cloud rejected your login, so AI fixes were skipped. Run `qlty auth login` to log in again."
         );
     }
 

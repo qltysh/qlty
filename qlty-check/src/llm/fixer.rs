@@ -10,7 +10,7 @@ use qlty_config::issue_transformer::IssueTransformer;
 use qlty_types::analysis::v1::{Issue, Suggestion};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::{debug, info, warn};
 use ureq::json;
@@ -35,6 +35,7 @@ pub struct Fixer {
     attempts_per_file: Arc<Mutex<HashMap<String, AtomicUsize>>>,
     total_attempts: Arc<AtomicUsize>,
     auth_token: String,
+    token_rejected: Arc<AtomicBool>,
 }
 
 impl IssueTransformer for Fixer {
@@ -75,7 +76,12 @@ impl Fixer {
             attempts_per_file: Arc::new(Mutex::new(HashMap::new())),
             total_attempts: Arc::new(AtomicUsize::new(0)),
             auth_token,
+            token_rejected: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn token_rejected(&self) -> bool {
+        self.token_rejected.load(Ordering::Relaxed)
     }
 
     fn reached_max_fixes(&self, path: &String, issues: &[Issue]) -> bool {
@@ -113,7 +119,16 @@ impl Fixer {
     }
 
     fn fix_issue(&self, path: &String, issues: &[Issue]) -> Vec<Issue> {
-        if self.reached_max_fixes(path, issues) {
+        self.fix_issue_with(path, issues, |path, issues| self.try_fix(path, issues))
+    }
+
+    fn fix_issue_with(
+        &self,
+        path: &String,
+        issues: &[Issue],
+        try_fix: impl Fn(&String, &[Issue]) -> Result<Vec<Issue>>,
+    ) -> Vec<Issue> {
+        if self.token_rejected() || self.reached_max_fixes(path, issues) {
             return issues.to_vec();
         }
 
@@ -133,7 +148,7 @@ impl Fixer {
             })
             .collect_vec();
 
-        let issues = match self.try_fix(path, issues) {
+        let issues = match try_fix(path, issues) {
             Ok(issues) => {
                 self.update_max_fixes(path, &issues);
                 for issue in issues.iter() {
@@ -149,6 +164,12 @@ impl Fixer {
                 issues
             }
             Err(error) => {
+                if matches!(
+                    error.downcast_ref::<ureq::Error>(),
+                    Some(ureq::Error::Status(401, _))
+                ) {
+                    self.token_rejected.store(true, Ordering::Relaxed);
+                }
                 warn!("Failed to generate AI autofix: {:?}", error);
                 issues.to_vec()
             }
@@ -192,5 +213,67 @@ impl Fixer {
             .collect_vec();
 
         Ok(issues)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::staging_area::Mode;
+    use anyhow::Error;
+    use std::cell::Cell;
+    use std::path::PathBuf;
+
+    fn fixer() -> Fixer {
+        Fixer {
+            progress: Progress::new(false, 0),
+            staging_area: StagingArea::new(PathBuf::new(), PathBuf::new(), Mode::Source),
+            r#unsafe: false,
+            attempts_per_file: Arc::new(Mutex::new(HashMap::new())),
+            total_attempts: Arc::new(AtomicUsize::new(0)),
+            auth_token: "qltyp_saved".to_string(),
+            token_rejected: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn status(code: u16) -> Error {
+        ureq::Error::Status(code, ureq::Response::new(code, "", "").unwrap()).into()
+    }
+
+    #[test]
+    fn stops_sending_batches_after_token_is_rejected() {
+        let fixer = fixer();
+        let batches = Cell::new(0);
+        let send = |_: &String, _: &[Issue]| {
+            batches.set(batches.get() + 1);
+            Err(status(401))
+        };
+        fixer.fix_issue_with(&"a.rs".to_string(), &[Issue::default()], send);
+        fixer.fix_issue_with(&"a.rs".to_string(), &[Issue::default()], send);
+        assert_eq!(batches.get(), 1);
+    }
+
+    #[test]
+    fn keeps_sending_batches_after_server_error() {
+        let fixer = fixer();
+        let batches = Cell::new(0);
+        let send = |_: &String, _: &[Issue]| {
+            batches.set(batches.get() + 1);
+            Err(status(500))
+        };
+        fixer.fix_issue_with(&"a.rs".to_string(), &[Issue::default()], send);
+        fixer.fix_issue_with(&"a.rs".to_string(), &[Issue::default()], send);
+        assert_eq!(batches.get(), 2);
+    }
+
+    #[test]
+    fn rejected_token_is_shared_with_clones() {
+        let fixer = fixer();
+        fixer
+            .clone()
+            .fix_issue_with(&"a.rs".to_string(), &[Issue::default()], |_, _| {
+                Err(status(401))
+            });
+        assert!(fixer.token_rejected());
     }
 }

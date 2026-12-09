@@ -213,7 +213,7 @@ impl Check {
             GitHookStdin::None
         };
 
-        let settings = self.build_settings(&workspace, git_hook_stdin)?;
+        let mut settings = self.build_settings(&workspace, git_hook_stdin)?;
 
         let mut counter = 0;
         let mut dirty = true;
@@ -246,6 +246,11 @@ impl Check {
 
             let executor = Executor::new(&plan);
             let results = executor.install_and_invoke()?;
+
+            if results.ai_token_rejected {
+                crate::auth::print_ai_fixes_token_rejected();
+                settings.ai = false;
+            }
 
             let mut processor = Processor::new(&plan, results);
             let report = processor.compute()?;
@@ -374,14 +379,7 @@ impl Check {
 
         // Get auth token if AI is enabled
         if settings.ai {
-            settings.auth_token = match crate::auth::load_or_retrieve_auth_token() {
-                Ok(token) => Some(token),
-                Err(err) => {
-                    warn!("Failed to get auth token: {}", err);
-                    eprintln!("Running without AI fixes: {:#}", err);
-                    None
-                }
-            };
+            crate::auth::load_ai_fixes_token(&mut settings);
         }
         settings.install_only = self.install_only;
 
