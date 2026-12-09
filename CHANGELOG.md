@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.680.0 (2026-12-09)
+
+### Fixed
+
+- Turn off AI fixes in `qlty check --ai` and `qlty build --ai` when no Qlty Cloud token is available, and stop requesting them once Qlty Cloud rejects the token (#3090)
+- Show why the hidden `qlty auth whoami` command couldn't get a token, and let `qlty auth logout` succeed when no login is saved (#3089)
+- Update `zip` to 9.0.5 to fix security vulnerabilities in extracting downloaded tool archives (#3092)
+
 ## v0.679.0 (2026-12-08)
 
 ### Improved
