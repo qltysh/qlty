@@ -213,7 +213,7 @@ impl Check {
             GitHookStdin::None
         };
 
-        let settings = self.build_settings(&workspace, git_hook_stdin)?;
+        let mut settings = self.build_settings(&workspace, git_hook_stdin)?;
 
         let mut counter = 0;
         let mut dirty = true;
@@ -249,6 +249,7 @@ impl Check {
 
             if results.ai_token_rejected {
                 crate::auth::print_ai_fixes_token_rejected();
+                settings.ai = false;
             }
 
             let mut processor = Processor::new(&plan, results);

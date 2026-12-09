@@ -284,6 +284,16 @@ mod tests {
             ..Default::default()
         };
         set_ai_fixes_token(&mut settings, Ok("qltyp_saved".to_string()));
+        assert!(settings.ai);
+    }
+
+    #[test]
+    fn stores_token_for_ai_fixes() {
+        let mut settings = Settings {
+            ai: true,
+            ..Default::default()
+        };
+        set_ai_fixes_token(&mut settings, Ok("qltyp_saved".to_string()));
         assert_eq!(settings.auth_token, Some("qltyp_saved".to_string()));
     }
 
