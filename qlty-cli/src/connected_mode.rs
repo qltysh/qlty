@@ -1,5 +1,6 @@
 use std::{env, fmt, io, sync::mpsc, sync::OnceLock, thread, time::Duration};
 
+use anyhow::Result;
 use console::style;
 use qlty_cloud::InvalidTokenCharacterError;
 use qlty_config::{config::Builder, Workspace};
@@ -14,6 +15,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const UNREACHABLE: &str = "Qlty Cloud couldn't be reached.";
 const LOGIN_REJECTED: &str = "Your Qlty Cloud login expired or was deleted.";
 const UNREADABLE: &str = "The CLI couldn't read Qlty Cloud's answer.";
+const LOGIN_UNREADABLE: &str = "The saved Qlty Cloud login couldn't be read.";
 
 static WARNING: OnceLock<String> = OnceLock::new();
 
@@ -31,15 +33,8 @@ pub fn repeat_warning() {
 
 fn cloud_config(workspace: &Workspace) -> Option<String> {
     let repository = origin_repository(workspace)?;
-    let token = match saved_token() {
-        Ok(token) => token?,
-        Err(err) => {
-            debug!("Connected mode is off: the saved login couldn't be read: {err:#}");
-            return None;
-        }
-    };
 
-    match fetch(&repository, &token) {
+    match answer(&repository, saved_token())? {
         Answer::Config { toml, settings_url } => {
             info!("Using the analysis config from Qlty Cloud for {repository}");
             eprintln!(
@@ -61,10 +56,29 @@ fn cloud_config(workspace: &Workspace) -> Option<String> {
     }
 }
 
+fn answer(repository: &GitHubRepository, saved_token: Result<Option<String>>) -> Option<Answer> {
+    match saved_token {
+        Ok(token) => token.map(|token| fetch(repository, &token)),
+        Err(err) => {
+            debug!("The saved login couldn't be read: {err:#}");
+            Some(Answer::Unavailable(LOGIN_UNREADABLE.to_string()))
+        }
+    }
+}
+
+// Git applies url.<base>.insteadOf to remote.url(), so a mirror rewrite hides the GitHub URL.
 fn origin_repository(workspace: &Workspace) -> Option<GitHubRepository> {
     let repo = workspace.repo().ok()?;
-    let remote = repo.find_remote("origin").ok()?;
-    GitHubRepository::from_remote_url(remote.url()?)
+    let configured = repo.config().ok()?.get_string("remote.origin.url").ok();
+    let rewritten = repo
+        .find_remote("origin")
+        .ok()
+        .and_then(|remote| remote.url().map(str::to_string));
+
+    [configured, rewritten]
+        .into_iter()
+        .flatten()
+        .find_map(|url| GitHubRepository::from_remote_url(&url))
 }
 
 #[derive(Debug, PartialEq)]
@@ -126,6 +140,7 @@ enum Answer {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AnalysisConfigResponse {
+    #[serde(deserialize_with = "Option::deserialize")]
     toml: Option<String>,
     settings_url: String,
 }
@@ -292,6 +307,58 @@ mod tests {
     }
 
     #[test]
+    fn test_origin_behind_a_mirror_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.remote("origin", "https://github.com/acme/app.git")
+            .unwrap();
+        repo.config()
+            .unwrap()
+            .set_str(
+                "url.https://mirror.example.org/github/.insteadOf",
+                "https://github.com/",
+            )
+            .unwrap();
+
+        assert_eq!(
+            origin_repository(&Workspace::for_root(dir.path()).unwrap()),
+            repository("acme", "app")
+        );
+    }
+
+    #[test]
+    fn test_origin_written_as_an_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("url.https://github.com/.insteadOf", "gh:")
+            .unwrap();
+        repo.remote("origin", "gh:acme/app").unwrap();
+
+        assert_eq!(
+            origin_repository(&Workspace::for_root(dir.path()).unwrap()),
+            repository("acme", "app")
+        );
+    }
+
+    #[test]
+    fn test_no_saved_login() {
+        assert_eq!(answer(&repository("acme", "app").unwrap(), Ok(None)), None);
+    }
+
+    #[test]
+    fn test_saved_login_that_cannot_be_read() {
+        assert_eq!(
+            answer(
+                &repository("acme", "app").unwrap(),
+                Err(anyhow::anyhow!("keychain locked"))
+            ),
+            Some(Answer::Unavailable(LOGIN_UNREADABLE.to_string()))
+        );
+    }
+
+    #[test]
     fn test_local_path_remote() {
         assert_eq!(GitHubRepository::from_remote_url("/srv/git/app.git"), None);
     }
@@ -325,6 +392,14 @@ mod tests {
         assert_eq!(
             interpret(ok(r#"{"toml":null,"settingsUrl":"https://qlty.sh/s"}"#)),
             Answer::NoCloudConfig
+        );
+    }
+
+    #[test]
+    fn test_answer_without_a_toml_field() {
+        assert_eq!(
+            interpret(ok(r#"{"settingsUrl":"https://qlty.sh/s"}"#)),
+            Answer::Unavailable(UNREADABLE.to_string())
         );
     }
 
