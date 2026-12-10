@@ -29,6 +29,7 @@ const RELEASE_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 // 1.77, so a toolchain older than 1.77 uses Qlty's default instead.
 const MINIMUM_RELEASE: (u64, u64) = (1, 77);
 const MINIMUM_NIGHTLY_DATE: &str = "2023-12-22";
+const MAX_PATCH: u32 = 20;
 const MAX_TOOLCHAIN_FILE_BYTES: u64 = 4096;
 
 static PROJECT_VERSIONS: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> =
@@ -191,12 +192,13 @@ impl Rust {
 /// The Rust version from the project's toolchain file at `root`, resolved once per
 /// project so that every Rust plugin uses the same version and the check runs once.
 pub fn project_toolchain_version(root: &Path) -> Option<String> {
-    cached_version(&PROJECT_VERSIONS, root, release_status)
+    cached_version(&PROJECT_VERSIONS, root, is_installed, release_status)
 }
 
 fn cached_version(
     cache: &Mutex<HashMap<PathBuf, Option<String>>>,
     root: &Path,
+    installed: impl Fn(&Rust) -> bool,
     check_release: impl Fn(&Rust) -> ReleaseStatus,
 ) -> Option<String> {
     let mut versions = cache
@@ -205,22 +207,24 @@ fn cached_version(
 
     versions
         .entry(root.to_path_buf())
-        .or_insert_with(|| toolchain_file_version(root, check_release))
+        .or_insert_with(|| toolchain_file_version(root, installed, check_release))
         .clone()
 }
 
 /// The Rust version that the project's toolchain file at `root` asks for.
-/// `rust-toolchain` wins over `rust-toolchain.toml`, as in rustup. `1.85` means
-/// `1.85.0`, while rustup would pick the newest `1.85.x`.
+/// `rust-toolchain` wins over `rust-toolchain.toml`, as in rustup. As rustup would,
+/// `1.85` means the newest installed `1.85.x`, or the newest published one when none
+/// is installed.
 /// Returns `None` when Qlty's default Rust should run instead, including when the
 /// version isn't published, so a typo or a future release doesn't fail the install.
 pub fn toolchain_file_version(
     root: &Path,
+    installed: impl Fn(&Rust) -> bool,
     check_release: impl Fn(&Rust) -> ReleaseStatus,
 ) -> Option<String> {
     let (path, channel) = toolchain_channel(root)?;
     let version = requested_version(&path, &channel)?;
-    let version = resolve_version(&path, &channel, version, check_release)?;
+    let version = resolve_version(&path, &channel, version, installed, check_release)?;
 
     info!("Using Rust {} from {}", version, path.display());
     Some(version)
@@ -315,8 +319,18 @@ fn resolve_version(
     path: &Path,
     channel: &str,
     version: String,
+    installed: impl Fn(&Rust) -> bool,
     check_release: impl Fn(&Rust) -> ReleaseStatus,
 ) -> Option<String> {
+    let is_minor_version = version != channel;
+
+    if let Some(newest) = is_minor_version
+        .then(|| newest_installed_patch(&version, &installed))
+        .flatten()
+    {
+        return Some(newest);
+    }
+
     let status = check_release(&Rust {
         version: version.clone(),
     });
@@ -330,7 +344,33 @@ fn resolve_version(
         return None;
     }
 
-    Some(version)
+    if !is_minor_version {
+        return Some(version);
+    }
+
+    if status == ReleaseStatus::Unknown {
+        warn_fallback(format!(
+            "{} asks for Rust {}, and Qlty couldn't check whether it is published, so Qlty tries {}",
+            path.display(),
+            channel,
+            version
+        ));
+        return Some(version);
+    }
+
+    match newest_published_patch(&version, &check_release) {
+        PatchLookup::Complete(newest) => Some(newest),
+        PatchLookup::Partial(newest) => {
+            warn_fallback(format!(
+                "{} asks for Rust {}, and Qlty couldn't check whether a patch newer than {} is published, so Qlty uses {}",
+                path.display(),
+                channel,
+                newest,
+                newest
+            ));
+            Some(newest)
+        }
+    }
 }
 
 fn read_toolchain_file(root: &Path, path: &Path) -> Option<String> {
@@ -361,6 +401,63 @@ fn warn_fallback(message: String) {
         style("WARNING:").bold().yellow(),
         message
     ));
+}
+
+fn later_patches(version: &str) -> Vec<String> {
+    let Some((minor, _)) = version.rsplit_once('.') else {
+        return vec![];
+    };
+
+    (1..=MAX_PATCH)
+        .map(|patch| format!("{minor}.{patch}"))
+        .collect()
+}
+
+fn newest_installed_patch(version: &str, installed: &impl Fn(&Rust) -> bool) -> Option<String> {
+    std::iter::once(version.to_owned())
+        .chain(later_patches(version))
+        .filter(|candidate| {
+            installed(&Rust {
+                version: candidate.clone(),
+            })
+        })
+        .last()
+}
+
+enum PatchLookup {
+    /// Every check finished, so this is the newest published patch.
+    Complete(String),
+    /// A check failed, so this is the newest patch confirmed before it.
+    Partial(String),
+}
+
+/// The newest published patch of `version`. Stopping at a confirmed patch when a check
+/// fails means the install never asks for a release that doesn't exist and never
+/// switches away from the requested minor version; like a toolchain rustup has
+/// installed, it stays on that patch afterwards.
+fn newest_published_patch(
+    version: &str,
+    check_release: &impl Fn(&Rust) -> ReleaseStatus,
+) -> PatchLookup {
+    let mut newest = version.to_owned();
+
+    for candidate in later_patches(version) {
+        let status = check_release(&Rust {
+            version: candidate.clone(),
+        });
+
+        match status {
+            ReleaseStatus::Published => newest = candidate,
+            ReleaseStatus::Missing => break,
+            ReleaseStatus::Unknown => return PatchLookup::Partial(newest),
+        }
+    }
+
+    PatchLookup::Complete(newest)
+}
+
+fn is_installed(rust: &Rust) -> bool {
+    rust.download().url().is_ok() && rust.is_installed()
 }
 
 fn release_status(rust: &Rust) -> ReleaseStatus {
@@ -540,10 +637,43 @@ mod test {
         ReleaseStatus::Published
     }
 
+    fn none_installed(_rust: &Rust) -> bool {
+        false
+    }
+
+    fn installed_versions(versions: &'static [&'static str]) -> impl Fn(&Rust) -> bool {
+        move |rust| versions.contains(&rust.version.as_str())
+    }
+
+    fn statuses(
+        known: &'static [(&'static str, ReleaseStatus)],
+    ) -> impl Fn(&Rust) -> ReleaseStatus {
+        move |rust| {
+            known
+                .iter()
+                .find(|(version, _)| *version == rust.version)
+                .map(|(_, status)| *status)
+                .unwrap_or(ReleaseStatus::Missing)
+        }
+    }
+
+    fn minor_version(
+        installed: impl Fn(&Rust) -> bool,
+        check_release: impl Fn(&Rust) -> ReleaseStatus,
+    ) -> Option<String> {
+        let dir = tempdir().unwrap();
+        fs::write(
+            dir.path().join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.85\"\n",
+        )
+        .unwrap();
+        toolchain_file_version(dir.path(), installed, check_release)
+    }
+
     fn version_with_status(contents: &str, status: ReleaseStatus) -> Option<String> {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("rust-toolchain.toml"), contents).unwrap();
-        toolchain_file_version(dir.path(), |_| status)
+        toolchain_file_version(dir.path(), none_installed, |_| status)
     }
 
     fn version_for(contents: &str) -> Option<String> {
@@ -553,7 +683,10 @@ mod test {
     #[test]
     fn no_toolchain_file() {
         let dir = tempdir().unwrap();
-        assert_eq!(toolchain_file_version(dir.path(), published), None);
+        assert_eq!(
+            toolchain_file_version(dir.path(), none_installed, published),
+            None
+        );
     }
 
     #[test]
@@ -565,11 +698,52 @@ mod test {
     }
 
     #[test]
-    fn minor_version_uses_its_first_release() {
+    fn minor_version_uses_newest_published_patch() {
+        let check = statuses(&[
+            ("1.85.0", ReleaseStatus::Published),
+            ("1.85.1", ReleaseStatus::Published),
+        ]);
         assert_eq!(
-            version_for("[toolchain]\nchannel = \"1.85\"\n"),
+            minor_version(none_installed, check),
+            Some("1.85.1".to_string())
+        );
+    }
+
+    #[test]
+    fn minor_version_uses_newest_installed_patch() {
+        let installed = installed_versions(&["1.85.0", "1.85.2"]);
+        assert_eq!(
+            minor_version(installed, published),
+            Some("1.85.2".to_string())
+        );
+    }
+
+    #[test]
+    fn minor_version_stops_at_confirmed_patch_when_a_check_fails() {
+        let check = statuses(&[
+            ("1.85.0", ReleaseStatus::Published),
+            ("1.85.1", ReleaseStatus::Published),
+            ("1.85.2", ReleaseStatus::Unknown),
+            ("1.85.3", ReleaseStatus::Published),
+        ]);
+        assert_eq!(
+            minor_version(none_installed, check),
+            Some("1.85.1".to_string())
+        );
+    }
+
+    #[test]
+    fn unchecked_minor_version_uses_first_patch() {
+        let check = statuses(&[("1.85.0", ReleaseStatus::Unknown)]);
+        assert_eq!(
+            minor_version(none_installed, check),
             Some("1.85.0".to_string())
         );
+    }
+
+    #[test]
+    fn unpublished_minor_version_uses_default() {
+        assert_eq!(minor_version(none_installed, statuses(&[])), None);
     }
 
     #[test]
@@ -610,7 +784,7 @@ mod test {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("rust-toolchain"), "1.80.0\n").unwrap();
         assert_eq!(
-            toolchain_file_version(dir.path(), published),
+            toolchain_file_version(dir.path(), none_installed, published),
             Some("1.80.0".to_string())
         );
     }
@@ -629,7 +803,7 @@ mod test {
         )
         .unwrap();
         assert_eq!(
-            toolchain_file_version(dir.path(), published),
+            toolchain_file_version(dir.path(), none_installed, published),
             Some("1.80.0".to_string())
         );
     }
@@ -834,8 +1008,8 @@ mod test {
             checks.set(checks.get() + 1);
             ReleaseStatus::Published
         };
-        cached_version(&cache, dir.path(), check);
-        cached_version(&cache, dir.path(), check);
+        cached_version(&cache, dir.path(), none_installed, check);
+        cached_version(&cache, dir.path(), none_installed, check);
         assert_eq!(checks.get(), 1);
     }
 
@@ -844,10 +1018,10 @@ mod test {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("rust-toolchain"), "1.85.0\n").unwrap();
         let cache = Mutex::default();
-        cached_version(&cache, dir.path(), published);
+        cached_version(&cache, dir.path(), none_installed, published);
         fs::write(dir.path().join("rust-toolchain"), "1.86.0\n").unwrap();
         assert_eq!(
-            cached_version(&cache, dir.path(), published),
+            cached_version(&cache, dir.path(), none_installed, published),
             Some("1.85.0".to_string())
         );
     }
@@ -898,7 +1072,10 @@ mod test {
             format!("1.85.1{padding}"),
         )
         .unwrap();
-        assert_eq!(toolchain_file_version(dir.path(), published), None);
+        assert_eq!(
+            toolchain_file_version(dir.path(), none_installed, published),
+            None
+        );
     }
 
     #[cfg(unix)]
@@ -912,7 +1089,10 @@ mod test {
             dir.path().join("rust-toolchain"),
         )
         .unwrap();
-        assert_eq!(toolchain_file_version(dir.path(), published), None);
+        assert_eq!(
+            toolchain_file_version(dir.path(), none_installed, published),
+            None
+        );
     }
 
     #[cfg(unix)]
@@ -926,7 +1106,7 @@ mod test {
         )
         .unwrap();
         assert_eq!(
-            toolchain_file_version(dir.path(), published),
+            toolchain_file_version(dir.path(), none_installed, published),
             Some("1.85.1".to_string())
         );
     }
@@ -941,7 +1121,7 @@ mod test {
         )
         .unwrap();
         assert_eq!(
-            toolchain_file_version(dir.path(), published),
+            toolchain_file_version(dir.path(), none_installed, published),
             Some("1.85.1".to_string())
         );
     }
@@ -950,14 +1130,32 @@ mod test {
     fn toolchain_directory_uses_default() {
         let dir = tempdir().unwrap();
         fs::create_dir(dir.path().join("rust-toolchain")).unwrap();
-        assert_eq!(toolchain_file_version(dir.path(), published), None);
+        assert_eq!(
+            toolchain_file_version(dir.path(), none_installed, published),
+            None
+        );
     }
 
     #[test]
     fn non_utf8_toolchain_file_uses_default() {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("rust-toolchain"), [0xff, 0xfe, 0x31]).unwrap();
-        assert_eq!(toolchain_file_version(dir.path(), published), None);
+        assert_eq!(
+            toolchain_file_version(dir.path(), none_installed, published),
+            None
+        );
+    }
+
+    #[test]
+    fn unchecked_minor_version_skips_later_patches() {
+        let check = statuses(&[
+            ("1.85.0", ReleaseStatus::Unknown),
+            ("1.85.1", ReleaseStatus::Published),
+        ]);
+        assert_eq!(
+            minor_version(none_installed, check),
+            Some("1.85.0".to_string())
+        );
     }
 
     #[test]
