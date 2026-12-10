@@ -12,17 +12,45 @@ use qlty_types::level_from_str;
 use serde::de::IntoDeserializer;
 use serde_json::Value as JsonValue;
 use std::collections::HashMap;
+use std::fmt::Display;
 use std::path::Path;
+use std::sync::OnceLock;
 use toml::{map::Map, Value};
 use tracing::{debug, trace, warn};
 
 const EXPECTED_CONFIG_VERSION: &str = "0";
+
+const CLOUD_CONFIG_NAME: &str = "Qlty Cloud (the project's analysis config)";
 
 const QLTY_TOML_PARSE_ERROR: &str = r#"There was an error reading your qlty.toml config file.
 
 Please make sure you are using the latest version of the CLI with `qlty upgrade`.
 
 For more information, please visit: https://docs.qlty.sh/qlty-toml"#;
+
+type CloudConfigLoader = Box<dyn Fn(&Workspace) -> Option<String> + Send + Sync>;
+
+// A run loads one workspace, so its first answer serves every later config load.
+struct CloudConfig {
+    loader: OnceLock<CloudConfigLoader>,
+    answer: OnceLock<Option<String>>,
+}
+
+impl CloudConfig {
+    const fn new() -> Self {
+        Self {
+            loader: OnceLock::new(),
+            answer: OnceLock::new(),
+        }
+    }
+
+    fn get(&self, workspace: &Workspace) -> Option<String> {
+        let loader = self.loader.get()?;
+        self.answer.get_or_init(|| loader(workspace)).clone()
+    }
+}
+
+static CLOUD_CONFIG: CloudConfig = CloudConfig::new();
 
 pub struct Builder;
 
@@ -56,12 +84,15 @@ impl Builder {
         )
     }
 
-    pub fn validate_toml(path: &Path, toml: Value) -> Result<()> {
+    pub fn set_cloud_config_loader(
+        loader: impl Fn(&Workspace) -> Option<String> + Send + Sync + 'static,
+    ) {
+        CLOUD_CONFIG.loader.set(Box::new(loader)).ok();
+    }
+
+    pub fn validate_toml(name: impl Display, toml: Value) -> Result<()> {
         Self::parse_toml_as_config(toml).with_context(|| {
-            format!(
-                "This TOML configuration file is not valid to Qlty: {}",
-                path.display()
-            )
+            format!("This TOML configuration file is not valid to Qlty: {name}")
         })?;
         Ok(())
     }
@@ -132,25 +163,27 @@ impl Builder {
     }
 
     fn qlty_config_toml(workspace: &Workspace) -> Result<Value> {
-        let path = workspace.library().unwrap().qlty_config_path();
-        let contents_string = Self::qlty_config_contents(workspace)?;
-        let toml_value = contents_string
-            .parse::<Value>()
-            .with_context(|| format!("Failed to parse qlty config file at: {}", &path.display()))?;
-        Self::validate_toml(&path, toml_value.clone()).with_context(|| QLTY_TOML_PARSE_ERROR)?;
-        Ok(toml_value)
+        Self::qlty_config_toml_with(workspace, &CLOUD_CONFIG)
     }
 
-    fn qlty_config_contents(workspace: &Workspace) -> Result<String> {
-        let config_path = workspace.library()?.qlty_config_path();
-
-        if !config_path.exists() {
-            Err(anyhow!(
-                "No qlty config file found. Try running `qlty init`"
-            ))
-        } else {
-            Ok(std::fs::read_to_string(config_path)?)
+    fn qlty_config_toml_with(workspace: &Workspace, cloud_config: &CloudConfig) -> Result<Value> {
+        let path = workspace.library().unwrap().qlty_config_path();
+        if !path.exists() {
+            bail!("No qlty config file found. Try running `qlty init`");
         }
+        Self::parse_qlty_config_toml(&path, cloud_config.get(workspace))
+    }
+
+    fn parse_qlty_config_toml(path: &Path, cloud_config: Option<String>) -> Result<Value> {
+        let (contents_string, name) = match cloud_config {
+            Some(cloud_config) => (cloud_config, CLOUD_CONFIG_NAME.to_string()),
+            None => (std::fs::read_to_string(path)?, path.display().to_string()),
+        };
+        let toml_value = contents_string
+            .parse::<Value>()
+            .with_context(|| format!("Failed to parse qlty config file at: {name}"))?;
+        Self::validate_toml(&name, toml_value.clone()).with_context(|| QLTY_TOML_PARSE_ERROR)?;
+        Ok(toml_value)
     }
 
     fn insert_ignores_from_exclude_patterns(config: &mut QltyConfig) {
@@ -574,7 +607,8 @@ mod test {
     use crate::config::{CheckTrigger, ExtraPackage, IssueMode, PluginFetch};
     use crate::warning_tracker::{clear_warnings, collected_warnings};
     use std::path::PathBuf;
-    use std::sync::{LazyLock, Mutex, MutexGuard};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
     use toml::{toml, Value::Table};
 
     static WARNINGS_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -597,6 +631,85 @@ mod test {
         fn drop(&mut self) {
             clear_warnings();
         }
+    }
+
+    fn counting_cloud_config(calls: Arc<AtomicUsize>) -> CloudConfig {
+        let cloud_config = CloudConfig::new();
+        cloud_config
+            .loader
+            .set(Box::new(move |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some("exclude_patterns = [\"from-cloud/**\"]\n".to_string())
+            }))
+            .ok();
+        cloud_config
+    }
+
+    #[test]
+    fn test_cloud_config_is_not_requested_without_a_qlty_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::for_root(dir.path()).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let cloud_config = counting_cloud_config(calls.clone());
+
+        assert!(Builder::qlty_config_toml_with(&workspace, &cloud_config).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn test_cloud_config_is_requested_once_per_run() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".qlty")).unwrap();
+        std::fs::write(dir.path().join(".qlty/qlty.toml"), "").unwrap();
+        let workspace = Workspace::for_root(dir.path()).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let cloud_config = counting_cloud_config(calls.clone());
+
+        Builder::qlty_config_toml_with(&workspace, &cloud_config).unwrap();
+        let toml = Builder::qlty_config_toml_with(&workspace, &cloud_config).unwrap();
+
+        assert_eq!(toml, toml! { exclude_patterns = ["from-cloud/**"] }.into());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn test_cloud_config_is_used_without_reading_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("qlty.toml");
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+
+        let toml = Builder::parse_qlty_config_toml(
+            &path,
+            Some("exclude_patterns = [\"from-cloud/**\"]\n".to_string()),
+        )
+        .unwrap();
+
+        assert_eq!(toml, toml! { exclude_patterns = ["from-cloud/**"] }.into());
+    }
+
+    #[test]
+    fn test_file_is_used_without_a_cloud_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("qlty.toml");
+        std::fs::write(&path, "exclude_patterns = [\"from-file/**\"]\n").unwrap();
+
+        let toml = Builder::parse_qlty_config_toml(&path, None).unwrap();
+
+        assert_eq!(toml, toml! { exclude_patterns = ["from-file/**"] }.into());
+    }
+
+    #[test]
+    fn test_cloud_config_parse_error_names_qlty_cloud() {
+        let err = Builder::parse_qlty_config_toml(
+            Path::new(".qlty/qlty.toml"),
+            Some("exclude_patterns = [".to_string()),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "Failed to parse qlty config file at: Qlty Cloud (the project's analysis config)"
+        );
     }
 
     #[test]
