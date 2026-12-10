@@ -19,7 +19,7 @@ const QLTY_HOOKS_DIR: &str = ".qlty/hooks";
 
 impl Install {
     pub fn execute(&self, _args: &Arguments) -> Result<CommandSuccess, CommandError> {
-        Workspace::require_initialized()?;
+        Workspace::require_qlty_toml()?;
 
         fs::create_dir_all(QLTY_HOOKS_DIR)?;
 

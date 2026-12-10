@@ -59,7 +59,7 @@ pub struct Build {
 
 impl Build {
     pub fn execute(&self, _args: &Arguments) -> Result<CommandSuccess, CommandError> {
-        let workspace = Workspace::require_initialized()?;
+        let workspace = Workspace::require_qlty_toml()?;
         let config = workspace.load_config(!self.fetch_sources)?;
 
         let mut report = Report {

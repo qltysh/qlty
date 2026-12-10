@@ -22,11 +22,9 @@ const EXPECTED_CONFIG_VERSION: &str = "0";
 
 const CLOUD_CONFIG_NAME: &str = "Qlty Cloud (the project's analysis config)";
 
-const QLTY_TOML_PARSE_ERROR: &str = r#"There was an error reading your qlty.toml config file.
+const CLOUD_CONFIG_DESCRIPTION: &str = "the project's analysis config in Qlty Cloud";
 
-Please make sure you are using the latest version of the CLI with `qlty upgrade`.
-
-For more information, please visit: https://docs.qlty.sh/qlty-toml"#;
+const FILE_CONFIG_DESCRIPTION: &str = "your qlty.toml";
 
 type CloudConfigLoader = Box<dyn Fn(&Workspace) -> Option<String> + Send + Sync>;
 
@@ -88,6 +86,18 @@ impl Builder {
         loader: impl Fn(&Workspace) -> Option<String> + Send + Sync + 'static,
     ) {
         CLOUD_CONFIG.loader.set(Box::new(loader)).ok();
+    }
+
+    pub fn has_cloud_config(workspace: &Workspace) -> bool {
+        CLOUD_CONFIG.get(workspace).is_some()
+    }
+
+    pub fn config_description(workspace: &Workspace) -> &'static str {
+        if Self::has_cloud_config(workspace) {
+            CLOUD_CONFIG_DESCRIPTION
+        } else {
+            FILE_CONFIG_DESCRIPTION
+        }
     }
 
     pub fn validate_toml(name: impl Display, toml: Value) -> Result<()> {
@@ -168,21 +178,36 @@ impl Builder {
 
     fn qlty_config_toml_with(workspace: &Workspace, cloud_config: &CloudConfig) -> Result<Value> {
         let path = workspace.library().unwrap().qlty_config_path();
-        if !path.exists() {
+        let cloud_config = cloud_config.get(workspace);
+        if cloud_config.is_none() && !path.exists() {
             bail!("No qlty config file found. Try running `qlty init`");
         }
-        Self::parse_qlty_config_toml(&path, cloud_config.get(workspace))
+        Self::parse_qlty_config_toml(&path, cloud_config)
     }
 
     fn parse_qlty_config_toml(path: &Path, cloud_config: Option<String>) -> Result<Value> {
-        let (contents_string, name) = match cloud_config {
-            Some(cloud_config) => (cloud_config, CLOUD_CONFIG_NAME.to_string()),
-            None => (std::fs::read_to_string(path)?, path.display().to_string()),
+        let (contents_string, name, description) = match cloud_config {
+            Some(cloud_config) => (
+                cloud_config,
+                CLOUD_CONFIG_NAME.to_string(),
+                CLOUD_CONFIG_DESCRIPTION,
+            ),
+            None => (
+                std::fs::read_to_string(path)?,
+                path.display().to_string(),
+                FILE_CONFIG_DESCRIPTION,
+            ),
         };
         let toml_value = contents_string
             .parse::<Value>()
             .with_context(|| format!("Failed to parse qlty config file at: {name}"))?;
-        Self::validate_toml(&name, toml_value.clone()).with_context(|| QLTY_TOML_PARSE_ERROR)?;
+        Self::validate_toml(&name, toml_value.clone()).with_context(|| {
+            format!(
+                "There was an error reading {description}.\n\n\
+                 Please make sure you are using the latest version of the CLI with `qlty upgrade`.\n\n\
+                 For more information, please visit: https://docs.qlty.sh/qlty-toml"
+            )
+        })?;
         Ok(toml_value)
     }
 
@@ -646,14 +671,38 @@ mod test {
     }
 
     #[test]
-    fn test_cloud_config_is_not_requested_without_a_qlty_toml() {
+    fn test_cloud_config_is_used_without_a_qlty_toml() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Workspace::for_root(dir.path()).unwrap();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let cloud_config = counting_cloud_config(calls.clone());
+        let cloud_config = counting_cloud_config(Arc::new(AtomicUsize::new(0)));
 
-        assert!(Builder::qlty_config_toml_with(&workspace, &cloud_config).is_err());
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let toml = Builder::qlty_config_toml_with(&workspace, &cloud_config).unwrap();
+
+        assert_eq!(toml, toml! { exclude_patterns = ["from-cloud/**"] }.into());
+    }
+
+    #[test]
+    fn test_cloud_config_without_a_qlty_toml_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::for_root(dir.path()).unwrap();
+        let cloud_config = counting_cloud_config(Arc::new(AtomicUsize::new(0)));
+
+        Builder::qlty_config_toml_with(&workspace, &cloud_config).unwrap();
+
+        assert!(!dir.path().join(".qlty").exists());
+    }
+
+    #[test]
+    fn test_no_qlty_toml_and_no_cloud_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::for_root(dir.path()).unwrap();
+
+        let err = Builder::qlty_config_toml_with(&workspace, &CloudConfig::new()).unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "No qlty config file found. Try running `qlty init`"
+        );
     }
 
     #[test]
@@ -696,6 +745,20 @@ mod test {
         let toml = Builder::parse_qlty_config_toml(&path, None).unwrap();
 
         assert_eq!(toml, toml! { exclude_patterns = ["from-file/**"] }.into());
+    }
+
+    #[test]
+    fn test_cloud_config_validation_error_names_qlty_cloud() {
+        let err = Builder::parse_qlty_config_toml(
+            Path::new(".qlty/qlty.toml"),
+            Some("exclude_patterns = 1".to_string()),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            err.to_string().lines().next().unwrap(),
+            "There was an error reading the project's analysis config in Qlty Cloud."
+        );
     }
 
     #[test]

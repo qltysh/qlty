@@ -54,7 +54,7 @@ impl ConfigDocument {
 
 impl Disable {
     pub fn execute(&self, _args: &Arguments) -> Result<CommandSuccess, CommandError> {
-        let workspace = Workspace::require_initialized()?;
+        let workspace = Workspace::require_qlty_toml()?;
         workspace.fetch_sources()?;
 
         let mut config = ConfigDocument::new(&workspace)?;

@@ -33,12 +33,14 @@ pub fn repeat_warning() {
 
 fn cloud_config(workspace: &Workspace) -> Option<String> {
     let repository = origin_repository(workspace)?;
+    let has_qlty_toml = matches!(workspace.config_exists(), Ok(true));
 
     match answer(&repository, saved_token())? {
         Answer::Config { toml, settings_url } => {
             info!("Using the analysis config from Qlty Cloud for {repository}");
             eprintln!(
-                "Using {repository}'s analysis config from Qlty Cloud instead of .qlty/qlty.toml: {settings_url}"
+                "{}",
+                using_notice(&repository, &settings_url, has_qlty_toml)
             );
             Some(toml)
         }
@@ -46,13 +48,30 @@ fn cloud_config(workspace: &Workspace) -> Option<String> {
         Answer::Unavailable(reason) => {
             warn!("Couldn't get the analysis config from Qlty Cloud for {repository}: {reason}");
             let warning = format!(
-                "{} Couldn't get {repository}'s analysis config from Qlty Cloud, so this run uses .qlty/qlty.toml. {reason}",
-                style("WARNING:").bold().yellow()
+                "{} {}",
+                style("WARNING:").bold().yellow(),
+                unavailable_message(&repository, &reason, has_qlty_toml)
             );
             eprintln!("{warning}");
             WARNING.set(warning).ok();
             None
         }
+    }
+}
+
+fn using_notice(repository: &GitHubRepository, settings_url: &str, has_qlty_toml: bool) -> String {
+    if has_qlty_toml {
+        format!("Using {repository}'s analysis config from Qlty Cloud instead of .qlty/qlty.toml: {settings_url}")
+    } else {
+        format!("Using {repository}'s analysis config from Qlty Cloud: {settings_url}")
+    }
+}
+
+fn unavailable_message(repository: &GitHubRepository, reason: &str, has_qlty_toml: bool) -> String {
+    if has_qlty_toml {
+        format!("Couldn't get {repository}'s analysis config from Qlty Cloud, so this run uses .qlty/qlty.toml. {reason}")
+    } else {
+        format!("Couldn't get {repository}'s analysis config from Qlty Cloud. {reason}")
     }
 }
 
@@ -339,6 +358,42 @@ mod tests {
         assert_eq!(
             origin_repository(&Workspace::for_root(dir.path()).unwrap()),
             repository("acme", "app")
+        );
+    }
+
+    #[test]
+    fn test_notice_with_a_qlty_toml() {
+        assert_eq!(
+            using_notice(&repository("acme", "app").unwrap(), "https://qlty.sh/s", true),
+            "Using acme/app's analysis config from Qlty Cloud instead of .qlty/qlty.toml: https://qlty.sh/s"
+        );
+    }
+
+    #[test]
+    fn test_notice_without_a_qlty_toml() {
+        assert_eq!(
+            using_notice(
+                &repository("acme", "app").unwrap(),
+                "https://qlty.sh/s",
+                false
+            ),
+            "Using acme/app's analysis config from Qlty Cloud: https://qlty.sh/s"
+        );
+    }
+
+    #[test]
+    fn test_unavailable_with_a_qlty_toml() {
+        assert_eq!(
+            unavailable_message(&repository("acme", "app").unwrap(), UNREACHABLE, true),
+            "Couldn't get acme/app's analysis config from Qlty Cloud, so this run uses .qlty/qlty.toml. Qlty Cloud couldn't be reached."
+        );
+    }
+
+    #[test]
+    fn test_unavailable_without_a_qlty_toml() {
+        assert_eq!(
+            unavailable_message(&repository("acme", "app").unwrap(), UNREACHABLE, false),
+            "Couldn't get acme/app's analysis config from Qlty Cloud. Qlty Cloud couldn't be reached."
         );
     }
 

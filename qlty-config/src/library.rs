@@ -3,7 +3,7 @@ use anyhow::Result;
 use std::os::unix::fs::PermissionsExt;
 use std::{
     env, fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write as _},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -11,6 +11,8 @@ use tracing::{error, warn};
 use walkdir::WalkDir;
 
 const AUTO_PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+
+const GITIGNORE: &str = include_str!("../gitignore.txt");
 
 #[derive(Debug, Clone)]
 pub struct Library {
@@ -85,6 +87,29 @@ impl Library {
 
     pub fn gitignore_path(&self) -> PathBuf {
         self.local_root.join(".gitignore")
+    }
+
+    pub fn write_gitignore(&self) -> Result<()> {
+        fs::write(self.gitignore_path(), GITIGNORE)?;
+        Ok(())
+    }
+
+    pub fn create_local_root(&self) -> Result<()> {
+        fs::create_dir_all(&self.local_root)?;
+
+        if self.qlty_config_path().exists() {
+            return Ok(());
+        }
+
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.gitignore_path())
+        {
+            Ok(mut file) => Ok(file.write_all(GITIGNORE.as_bytes())?),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => Ok(()),
+            Err(err) => Err(err.into()),
+        }
     }
 
     pub fn status(&self) -> Result<Vec<FolderStatus>> {
@@ -167,6 +192,7 @@ impl Library {
     }
 
     fn create_local(&self) -> Result<()> {
+        self.create_local_root()?;
         fs::create_dir_all(self.local_root.join("configs"))?;
         fs::create_dir_all(self.local_root.join("sources"))?;
 
@@ -393,6 +419,75 @@ mod test {
         let link = temp_dir.path().join("link");
 
         (temp_dir, library, target, link)
+    }
+
+    #[test]
+    fn create_local_root_hides_cli_artifacts_from_git() {
+        let temp_dir = TempDir::new().unwrap();
+        let repo = git2::Repository::init(temp_dir.path()).unwrap();
+        let library = Library::new(temp_dir.path()).unwrap();
+
+        library.create_local_root().unwrap();
+
+        assert!(repo
+            .status_should_ignore(Path::new(".qlty/results"))
+            .unwrap());
+        assert!(repo
+            .status_should_ignore(Path::new(".qlty/sources/github.com"))
+            .unwrap());
+    }
+
+    #[test]
+    fn create_local_root_writes_the_init_gitignore() {
+        let temp_dir = TempDir::new().unwrap();
+        let library = Library::new(temp_dir.path()).unwrap();
+
+        library.create_local_root().unwrap();
+
+        assert_eq!(
+            fs::read_to_string(library.gitignore_path()).unwrap(),
+            GITIGNORE
+        );
+    }
+
+    #[test]
+    fn create_local_root_does_not_follow_a_symlink() {
+        let temp_dir = TempDir::new().unwrap();
+        let library = Library::new(temp_dir.path()).unwrap();
+        let outside = temp_dir.path().join("outside");
+        fs::create_dir_all(&library.local_root).unwrap();
+        std::os::unix::fs::symlink(&outside, library.gitignore_path()).unwrap();
+
+        library.create_local_root().unwrap();
+
+        assert!(!outside.exists());
+    }
+
+    #[test]
+    fn create_local_root_keeps_an_existing_gitignore() {
+        let temp_dir = TempDir::new().unwrap();
+        let library = Library::new(temp_dir.path()).unwrap();
+        fs::create_dir_all(&library.local_root).unwrap();
+        fs::write(library.gitignore_path(), "logs\n").unwrap();
+
+        library.create_local_root().unwrap();
+
+        assert_eq!(
+            fs::read_to_string(library.gitignore_path()).unwrap(),
+            "logs\n"
+        );
+    }
+
+    #[test]
+    fn create_local_root_writes_no_gitignore_beside_a_qlty_toml() {
+        let temp_dir = TempDir::new().unwrap();
+        let library = Library::new(temp_dir.path()).unwrap();
+        fs::create_dir_all(&library.local_root).unwrap();
+        fs::write(library.qlty_config_path(), "").unwrap();
+
+        library.create_local_root().unwrap();
+
+        assert!(!library.gitignore_path().exists());
     }
 
     #[test]

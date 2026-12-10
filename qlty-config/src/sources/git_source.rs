@@ -120,6 +120,7 @@ impl GitSource {
     }
 
     fn symlink_if_needed(&self) -> Result<()> {
+        self.library.create_local_root()?;
         std::fs::create_dir_all(self.local_sources_path(&self.library))?;
 
         if !self.local_origin_path(&self.library).exists() {

@@ -1,5 +1,5 @@
 
-⚠ Warning: qlty.toml is using a deprecated, repository-based, default source.
+⚠ Warning: your qlty.toml is using a deprecated, repository-based, default source.
 
 Please change the default source in your qlty.toml to:
 
