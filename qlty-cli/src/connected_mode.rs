@@ -1,9 +1,9 @@
-use std::{env, fmt, io, sync::mpsc, sync::OnceLock, thread, time::Duration};
+use std::{fmt, io, sync::mpsc, sync::OnceLock, thread, time::Duration};
 
 use anyhow::Result;
 use console::style;
 use qlty_cloud::InvalidTokenCharacterError;
-use qlty_config::{config::Builder, Workspace};
+use qlty_config::{config::Builder, env::bool_var, Workspace};
 use serde::Deserialize;
 use tracing::{debug, info, warn};
 use url::Url;
@@ -20,8 +20,8 @@ const LOGIN_UNREADABLE: &str = "The saved Qlty Cloud login couldn't be read.";
 static WARNING: OnceLock<String> = OnceLock::new();
 
 pub fn install() {
-    if env::var(GATE_ENV_VAR).is_ok_and(|value| value == "1") {
-        Builder::load_cloud_config_with(cloud_config);
+    if bool_var(GATE_ENV_VAR).unwrap_or(false) {
+        Builder::set_cloud_config_loader(cloud_config);
     }
 }
 
