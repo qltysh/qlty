@@ -1,15 +1,17 @@
 use qlty_config::{config::Builder, Workspace};
-use std::{fs, path::Path, sync::Once};
+use std::{fs, sync::LazyLock};
+use tempfile::TempDir;
+
+static REPO_WITH_CLOUD_CONFIG_AND_NO_QLTY_TOML: LazyLock<TempDir> = LazyLock::new(|| {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    Builder::set_cloud_config_loader(|_| Some(String::new()));
+    dir
+});
 
 fn enter_repo_with_cloud_config_and_no_qlty_toml() {
-    static SETUP: Once = Once::new();
-    SETUP.call_once(|| {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cloud_config_without_qlty_toml");
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join(".git")).unwrap();
-        std::env::set_current_dir(&root).unwrap();
-        Builder::set_cloud_config_loader(|_| Some(String::new()));
-    });
+    LazyLock::force(&REPO_WITH_CLOUD_CONFIG_AND_NO_QLTY_TOML);
 }
 
 #[test]

@@ -118,6 +118,11 @@ pub enum Commands {
 }
 
 impl Arguments {
+    // Coverage stays out of connected mode until it's decided which config coverage uploads use.
+    pub fn uses_connected_mode(&self) -> bool {
+        !matches!(self.command, Some(Commands::Coverage(_)))
+    }
+
     pub fn execute(&self) -> Result<CommandSuccess, CommandError> {
         if self.command.is_none() {
             self.print_default_output();
@@ -238,4 +243,24 @@ impl Arguments {
 pub fn is_subcommand(subcommand: &str) -> bool {
     // Don't track telemetry commands, otherwise it will create an infinite loop
     std::env::args_os().any(|arg| arg == subcommand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_coverage_does_not_use_connected_mode() {
+        let arguments =
+            Arguments::try_parse_from(["qlty", "coverage", "publish", "lcov.info"]).unwrap();
+
+        assert!(!arguments.uses_connected_mode());
+    }
+
+    #[test]
+    fn test_check_uses_connected_mode() {
+        let arguments = Arguments::try_parse_from(["qlty", "check"]).unwrap();
+
+        assert!(arguments.uses_connected_mode());
+    }
 }

@@ -97,7 +97,12 @@ impl Library {
     pub fn create_local_root(&self) -> Result<()> {
         fs::create_dir_all(&self.local_root)?;
 
-        if self.qlty_config_path().exists() {
+        // Git doesn't look inside a symlinked .qlty, so a .gitignore there would only affect its target.
+        if self.qlty_config_path().exists()
+            || fs::symlink_metadata(&self.local_root)?
+                .file_type()
+                .is_symlink()
+        {
             return Ok(());
         }
 
@@ -488,6 +493,19 @@ mod test {
         library.create_local_root().unwrap();
 
         assert!(!library.gitignore_path().exists());
+    }
+
+    #[test]
+    fn create_local_root_writes_no_gitignore_through_a_symlinked_local_root() {
+        let temp_dir = TempDir::new().unwrap();
+        let shared = temp_dir.path().join("shared");
+        fs::create_dir_all(&shared).unwrap();
+        let library = Library::new(temp_dir.path()).unwrap();
+        std::os::unix::fs::symlink(&shared, &library.local_root).unwrap();
+
+        library.create_local_root().unwrap();
+
+        assert!(!shared.join(".gitignore").exists());
     }
 
     #[test]

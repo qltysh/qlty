@@ -66,7 +66,7 @@ pub fn load_config(skip_source_fetch: bool) -> QltyConfig {
 }
 
 fn load_config_for(workspace: &Workspace, skip_source_fetch: bool) -> QltyConfig {
-    if !matches!(workspace.has_config(), Ok(true)) {
+    if !matches!(workspace.config_exists(), Ok(true)) {
         return QltyConfig::default();
     }
 
