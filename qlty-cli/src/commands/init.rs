@@ -318,11 +318,10 @@ fn without_connected_mode(expression: duct::Expression) -> duct::Expression {
     expression.env_remove(crate::connected_mode::GATE_ENV_VAR)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn test_child_runs_without_connected_mode() {
         let output = without_connected_mode(cmd!(
