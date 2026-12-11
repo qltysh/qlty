@@ -130,11 +130,21 @@ impl Download {
         }
 
         bail!(
-            "No SHA-256 checksum is pinned for {} {} on {}, so it can't be verified. Use a version with a pinned checksum, or set `allow_unverified_download = true` on the plugin's [[plugin]] entry in qlty.toml to install it without verification.",
+            "No SHA-256 checksum is pinned for {} {} on {}, so it can't be verified. Versions Qlty can verify: {}. Use one of those, or set `allow_unverified_download = true` on the plugin's [[plugin]] entry in qlty.toml to install it without verification.",
             self.tool_name,
             self.version,
-            platform
+            platform,
+            self.verifiable_versions(&platform)
         )
+    }
+
+    fn verifiable_versions(&self, platform: &str) -> String {
+        self.def
+            .sha256
+            .iter()
+            .filter(|(_, platforms)| platforms.contains_key(platform))
+            .map(|(version, _)| version)
+            .join(", ")
     }
 
     pub fn update_hash(&self, hasher: &mut Sha256, tool_name: &str) -> Result<()> {
@@ -709,7 +719,7 @@ mod test {
         assert_eq!(
             error.to_string(),
             format!(
-                "No SHA-256 checksum is pinned for tool 2.0.0 on {}, so it can't be verified. Use a version with a pinned checksum, or set `allow_unverified_download = true` on the plugin's [[plugin]] entry in qlty.toml to install it without verification.",
+                "No SHA-256 checksum is pinned for tool 2.0.0 on {}, so it can't be verified. Versions Qlty can verify: 1.0.0. Use one of those, or set `allow_unverified_download = true` on the plugin's [[plugin]] entry in qlty.toml to install it without verification.",
                 host_system().platform()
             )
         );
