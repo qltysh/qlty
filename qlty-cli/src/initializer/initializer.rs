@@ -73,18 +73,9 @@ impl Initializer {
     }
 
     pub fn write(&self) -> Result<()> {
-        self.write_gitignore()?;
+        self.settings.workspace.library()?.write_gitignore()?;
         self.write_qlty_toml()?;
         self.copy_configs()
-    }
-
-    fn write_gitignore(&self) -> Result<()> {
-        let library = self.settings.workspace.library()?;
-        std::fs::write(
-            library.gitignore_path(),
-            include_str!("./templates/gitignore.txt"),
-        )?;
-        Ok(())
     }
 
     fn write_qlty_toml(&self) -> Result<()> {

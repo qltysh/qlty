@@ -60,7 +60,9 @@ pub fn run_command_line() {
 
     let telemetry = Telemetry::new(&command, start_time, repository_path.clone());
     setup_panic_hook(telemetry.clone());
-    connected_mode::install();
+    if arguments.uses_connected_mode() {
+        connected_mode::install();
+    }
 
     let result = arguments.execute();
     debug!("Command result: {:?}", result);

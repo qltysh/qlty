@@ -48,8 +48,10 @@ use thiserror::Error;
 use tracing::{debug, warn};
 
 #[derive(Debug, Error)]
-#[error("Please update your qlty.toml to use the new source format.")]
-pub struct DeprecatedDefaultSourceError;
+#[error("Please update {config} to use the new source format.")]
+pub struct DeprecatedDefaultSourceError {
+    config: &'static str,
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default, JsonSchema)]
 pub struct QltyConfig {
@@ -164,7 +166,7 @@ impl QltyConfig {
             .find(|s| s.name.as_deref() == Some("default"))
     }
 
-    pub fn print_deprecation_warnings(&self) -> Result<()> {
+    pub fn print_deprecation_warnings(&self, config: &'static str) -> Result<()> {
         match self.default_source() {
             Some(source) => {
                 if source.repository.is_some()
@@ -177,9 +179,9 @@ impl QltyConfig {
                     warn!("qlty.toml default source is a repository-style reference to qltysh.");
                     eprintln!(
                         r#"
-{} Warning: qlty.toml is using a deprecated, repository-based, default source.
+{} Warning: {config} is using a deprecated, repository-based, default source.
 
-Please change the default source in your qlty.toml to:
+Please change the default source in {config} to:
 
 [[source]]
 name = "default"
@@ -187,7 +189,7 @@ default = true
 "#,
                         style("⚠").yellow()
                     );
-                    return Err(DeprecatedDefaultSourceError.into());
+                    return Err(DeprecatedDefaultSourceError { config }.into());
                 }
             }
             None => {
@@ -201,11 +203,33 @@ default = true
 
 #[cfg(test)]
 mod test {
+    use super::*;
     use crate::Workspace;
 
     #[test]
     fn default() {
         let workspace = Workspace::new().unwrap();
         workspace.load_config(false).unwrap();
+    }
+
+    #[test]
+    fn deprecated_default_source_names_the_config() {
+        let config = QltyConfig {
+            source: vec![SourceDef {
+                name: Some("default".to_string()),
+                repository: Some(OLD_DEFAULT_SOURCE_REPOSITORY.to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let err = config
+            .print_deprecation_warnings("the project's analysis config in Qlty Cloud")
+            .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "Please update the project's analysis config in Qlty Cloud to use the new source format."
+        );
     }
 }

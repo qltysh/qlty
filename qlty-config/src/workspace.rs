@@ -8,6 +8,8 @@ use git2::Repository;
 use ignore::{Walk, WalkBuilder};
 use std::path::{Path, PathBuf};
 
+const NOT_SET_UP: &str = "Qlty must be set up in this repository. Try: qlty init";
+
 #[derive(Debug, Eq, PartialEq, Hash, Clone)]
 pub struct Workspace {
     pub root: PathBuf,
@@ -20,6 +22,16 @@ impl Workspace {
         Ok(Self {
             root: Self::assert_within_git_directory()?,
         })
+    }
+
+    pub fn require_qlty_toml() -> Result<Self> {
+        let workspace = Self::new()?;
+
+        if !workspace.config_exists()? {
+            bail!(NOT_SET_UP);
+        }
+
+        Ok(workspace)
     }
 
     pub fn new() -> Result<Self> {
@@ -78,7 +90,7 @@ impl Workspace {
         let config = Builder::full_config_for_workspace(self);
 
         if let Ok(config) = &config {
-            config.print_deprecation_warnings()?;
+            config.print_deprecation_warnings(Builder::config_description(self))?;
         }
 
         config
@@ -137,8 +149,8 @@ impl Workspace {
             let git_repository = git_repository.unwrap();
             let workspace = Self::for_root(&git_repository)?;
 
-            if !workspace.config_exists()? {
-                bail!("Qlty must be set up in this repository. Try: qlty init");
+            if !workspace.config_exists()? && !Builder::has_cloud_config(&workspace) {
+                bail!(NOT_SET_UP);
             }
 
             Ok(git_repository)

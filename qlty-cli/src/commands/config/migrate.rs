@@ -14,13 +14,7 @@ pub struct Migrate {
 
 impl Migrate {
     pub fn execute(&self, _args: &Arguments) -> Result<CommandSuccess, CommandError> {
-        let workspace = Workspace::require_initialized()?;
-
-        if !workspace.config_exists()? {
-            return Err(CommandError::Unknown {
-                source: anyhow::anyhow!("Could not find a .qlty/qlty.toml file."),
-            });
-        }
+        let workspace = Workspace::require_qlty_toml()?;
 
         let classic_config_path = workspace.root.join(CLASSIC_CONFIG_NAME);
 
