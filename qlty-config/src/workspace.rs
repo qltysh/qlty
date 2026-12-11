@@ -86,6 +86,10 @@ impl Workspace {
         Ok(self.config_path()?.exists())
     }
 
+    pub fn has_config(&self) -> Result<bool> {
+        Ok(self.config_exists()? || Builder::has_cloud_config(self))
+    }
+
     pub fn config(&self) -> Result<QltyConfig> {
         let config = Builder::full_config_for_workspace(self);
 
@@ -149,7 +153,7 @@ impl Workspace {
             let git_repository = git_repository.unwrap();
             let workspace = Self::for_root(&git_repository)?;
 
-            if !workspace.config_exists()? && !Builder::has_cloud_config(&workspace) {
+            if !workspace.has_config()? {
                 bail!(NOT_SET_UP);
             }
 
