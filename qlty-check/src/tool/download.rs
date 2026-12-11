@@ -584,11 +584,46 @@ mod test {
         Download::new(&def, "tool", "1.0.0")
     }
 
-    fn file_containing(contents: &str) -> File {
+    fn file_containing(contents: &[u8]) -> File {
         let mut file = tempfile().unwrap();
-        file.write_all(contents.as_bytes()).unwrap();
+        file.write_all(contents).unwrap();
         file.seek(SeekFrom::Start(0)).unwrap();
         file
+    }
+
+    fn download_from(url: &str) -> Download {
+        let def = DownloadDef {
+            systems: vec![System {
+                url: url.to_string(),
+                cpu: system_arch(),
+                os: system_os(),
+            }],
+            ..Default::default()
+        };
+        Download::new(&def, "tool", "1.0.0")
+    }
+
+    fn tar_archive() -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(6);
+        header.set_mode(0o755);
+        builder
+            .append_data(&mut header, "tool-1.0.0/bin/tool", "binary".as_bytes())
+            .unwrap();
+        builder.into_inner().unwrap()
+    }
+
+    fn gzip(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn xz(bytes: &[u8]) -> Vec<u8> {
+        let mut compressed = Vec::new();
+        lzma_rs::xz_compress(&mut &bytes[..], &mut compressed).unwrap();
+        compressed
     }
 
     fn zip_archive(entries: &[(&str, &str)]) -> File {
@@ -699,7 +734,7 @@ mod test {
 
         pinned_download("1.0.0")
             .install_file(
-                file_containing("binary"),
+                file_containing(b"binary"),
                 directory.path(),
                 "tool",
                 Some(BINARY_SHA256),
@@ -718,7 +753,7 @@ mod test {
 
         let error = pinned_download("1.0.0")
             .install_file(
-                file_containing("tampered"),
+                file_containing(b"tampered"),
                 directory.path(),
                 "tool",
                 Some(BINARY_SHA256),
@@ -739,7 +774,7 @@ mod test {
 
         pinned_download("1.0.0")
             .install_file(
-                file_containing("tampered"),
+                file_containing(b"tampered"),
                 directory.path(),
                 "tool",
                 Some(BINARY_SHA256),
@@ -761,5 +796,95 @@ mod test {
             .unwrap();
 
         assert_ne!(pinned.finalize(), unpinned.finalize());
+    }
+
+    #[test]
+    fn url_fails_without_a_download_for_this_platform() {
+        let error = download().url().unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "No download URL found for tool@1.0.0 on {:?}/{:?}",
+                system_os(),
+                system_arch()
+            )
+        );
+    }
+
+    #[test]
+    fn install_file_extracts_a_tar_gz_download() {
+        let directory = tempdir().unwrap();
+
+        download_from("https://example.com/tool.tar.gz")
+            .install_file(
+                file_containing(&gzip(&tar_archive())),
+                directory.path(),
+                "tool",
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("bin/tool")).unwrap(),
+            "binary"
+        );
+    }
+
+    #[test]
+    fn install_file_extracts_a_tar_xz_download() {
+        let directory = tempdir().unwrap();
+
+        download_from("https://example.com/tool.tar.xz")
+            .install_file(
+                file_containing(&xz(&tar_archive())),
+                directory.path(),
+                "tool",
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("bin/tool")).unwrap(),
+            "binary"
+        );
+    }
+
+    #[test]
+    fn install_file_decompresses_a_gz_download() {
+        let directory = tempdir().unwrap();
+
+        download_from("https://example.com/tool.gz")
+            .install_file(
+                file_containing(&gzip(b"binary")),
+                directory.path(),
+                "tool",
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("tool")).unwrap(),
+            "binary"
+        );
+    }
+
+    #[test]
+    fn install_file_extracts_a_zip_download() {
+        let directory = tempdir().unwrap();
+
+        download_from("https://example.com/tool.zip")
+            .install_file(
+                zip_archive(&[("tool", "binary")]),
+                directory.path(),
+                "tool",
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("tool")).unwrap(),
+            "binary"
+        );
     }
 }
