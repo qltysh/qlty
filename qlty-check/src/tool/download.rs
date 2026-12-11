@@ -168,14 +168,6 @@ impl Download {
         hasher.update(tool_name);
         hasher.update(&self.url()?);
         hasher.update(format!("{:?}", self.file_type()));
-
-        if self.def.verifies_checksums() {
-            match self.pinned_sha256() {
-                Some(sha256) => hasher.update(sha256),
-                None => hasher.update(format!("unverified:{}", self.allow_unverified)),
-            }
-        }
-
         Ok(())
     }
 
@@ -836,34 +828,18 @@ mod test {
     }
 
     #[test]
-    fn update_hash_includes_the_pinned_checksum() {
-        assert_ne!(
+    fn update_hash_ignores_pinned_checksums() {
+        assert_eq!(
             fingerprint(&pinned_download("1.0.0")),
             fingerprint_without_checksums("1.0.0")
         );
     }
 
     #[test]
-    fn update_hash_is_unchanged_for_a_download_without_checksums() {
+    fn update_hash_ignores_allow_unverified_download() {
         assert_eq!(
-            fingerprint(&unpinned_download()),
-            fingerprint_without_checksums("1.0.0")
-        );
-    }
-
-    #[test]
-    fn update_hash_marks_an_unverified_install() {
-        assert_ne!(
             fingerprint(&pinned_download("2.0.0").allowing_unverified(true)),
             fingerprint_without_checksums("2.0.0")
-        );
-    }
-
-    #[test]
-    fn update_hash_separates_unverified_installs_by_whether_they_are_allowed() {
-        assert_ne!(
-            fingerprint(&pinned_download("2.0.0").allowing_unverified(true)),
-            fingerprint(&pinned_download("2.0.0"))
         );
     }
 

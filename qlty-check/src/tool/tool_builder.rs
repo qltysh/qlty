@@ -248,6 +248,6 @@ mod test {
             .build_tool()
             .unwrap();
 
-        assert_eq!(tool.fingerprint(), expected.fingerprint());
+        assert_eq!(format!("{tool:?}"), format!("{expected:?}"));
     }
 }
