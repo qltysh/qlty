@@ -19,6 +19,7 @@ doctest = false
 
 [build-dependencies]
 chrono.workspace = true
+semver.workspace = true
 
 [dependencies]
 anyhow.workspace = true

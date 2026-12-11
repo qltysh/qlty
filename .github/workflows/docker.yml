@@ -44,7 +44,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5.0.0
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      # The build context leaves out .git, so qlty-config/build.rs can't find the version itself
+      - name: Find the version
+        id: version
+        run: |
+          VERSION="$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Log into registry ${{ env.REGISTRY }}
         uses: docker/login-action@v3.4.0
@@ -68,6 +76,7 @@ jobs:
         with:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: QLTY_BUILD_VERSION=${{ steps.version.outputs.version }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## Changes
 
-### Fixed
+<!-- Add a bullet at the top for each change users can see, as CONTRIBUTING.md describes. A release publishes the bullets added since the last release, so leave released bullets as they are. The notes of every release are at https://github.com/qltysh/qlty/releases. -->
 
 - Download a dated Rust nightly or beta pinned under `[runtimes.enabled]`, such as `rust = "nightly-2026-11-01"`, from its date directory on static.rust-lang.org. The install failed with a 404 before (#3080)
 

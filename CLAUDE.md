@@ -53,6 +53,7 @@ Compile a constant pattern once, in a static, not on every call.
 - Never commit to `main` branch. Always work on a new branch from `main` with a descriptive name
 - IMPORTANT: Before every commit, typecheck, run auto-formatting and linting, and run all the tests
 - Always open PRs in draft mode
+- For a change users can see, add a bullet to `CHANGELOG.md` as CONTRIBUTING.md describes
 - Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) format for commit messages
 - Also use Conventional Commits format for PR titles and descriptions
 

@@ -1,26 +1,15 @@
 name: Promote a Release
-run-name: Promote ${{ inputs.version || 'the latest release' }} to ${{ inputs.channel }}
+run-name: Promote ${{ inputs.version || 'the latest release' }} to latest
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The version to promote (e.g. v1.0.0). Leave blank to promote the latest GitHub release."
+        description: "The version to promote (e.g. v1.0.0). Leave blank to promote the latest GitHub release. To roll back, name the previous version."
         required: false
         type: string
-      channel:
-        description: "The channel to promote the version to"
-        required: true
-        type: choice
-        options:
-          - latest
-          - pre-release
-        default: latest
   workflow_call:
     inputs:
       version:
-        required: true
-        type: string
-      channel:
         required: true
         type: string
     secrets:
@@ -53,6 +42,20 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # A release run started again after a newer release must not move latest back. Running this workflow by hand
+      # is how to roll back, so it may.
+      - name: Refuse to move latest to an older version
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          RESOLVED_VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          NEW="v${RESOLVED_VERSION#v}"
+          CURRENT="$(curl -fsSL https://qlty-releases.s3.amazonaws.com/qlty/latest/dist-manifest.json | jq -er .announcement_tag)"
+          if [ "$(printf '%s\n%s\n' "$CURRENT" "$NEW" | sort -V | tail -n1)" != "$NEW" ]; then
+            echo "::error::latest is ${CURRENT}, newer than ${NEW}"
+            exit 1
+          fi
   test:
     name: ${{ matrix.runner }}
     needs: resolve
@@ -100,7 +103,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    needs: [resolve, test, verify]
+    needs: [resolve, test, verify, homebrew-test]
     runs-on: ubuntu-latest
     steps:
       - name: Setup AWS CLI
@@ -112,19 +115,12 @@ jobs:
       - name: Upload to S3
         run: |
           VERSION="${RESOLVED_VERSION}"
-          CHANNEL="${INPUTS_CHANNEL}"
-          if [ "$CHANNEL" != "latest" ] && [ "$CHANNEL" != "pre-release" ]; then
-            echo "Unknown channel: $CHANNEL" >&2
-            exit 1
-          fi
-          aws s3 cp --recursive "${VARS_QLTY_RELEASE_AWS_S3_DESTINATION}/v${VERSION#v}/" "${VARS_QLTY_RELEASE_AWS_S3_DESTINATION}/${CHANNEL}/"
+          aws s3 cp --recursive "${VARS_QLTY_RELEASE_AWS_S3_DESTINATION}/v${VERSION#v}/" "${VARS_QLTY_RELEASE_AWS_S3_DESTINATION}/latest/"
         env:
           RESOLVED_VERSION: ${{ needs.resolve.outputs.version }}
-          INPUTS_CHANNEL: ${{ inputs.channel }}
           VARS_QLTY_RELEASE_AWS_S3_DESTINATION: ${{ vars.QLTY_RELEASE_AWS_S3_DESTINATION }}
   homebrew-test:
     name: Homebrew on ${{ matrix.os }}
-    if: inputs.channel == 'latest'
     needs: resolve
     runs-on: ${{ matrix.os }}
     strategy:
@@ -150,7 +146,6 @@ jobs:
           brew install qltysh/tap/qlty
           brew test qltysh/tap/qlty
   homebrew-tap:
-    if: inputs.channel == 'latest'
     needs: [resolve, promote, homebrew-test]
     runs-on: ubuntu-latest
     environment: qlty-releases
@@ -214,7 +209,6 @@ jobs:
             -f message="qlty ${VERSION}" \
             -f formula="$(base64 -w0 Formula/qlty.rb)"
   cli-docs:
-    if: inputs.channel == 'latest'
     needs: promote
     # Docs lag the release when this fails; the release itself must not fail
     continue-on-error: true

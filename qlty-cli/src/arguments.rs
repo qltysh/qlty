@@ -4,10 +4,10 @@ use crate::{CommandError, CommandSuccess};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use console::style;
-use qlty_config::version::LONG_VERSION;
+use qlty_config::version::{LONG_VERSION, QLTY_VERSION};
 
 #[derive(Parser, Debug)]
-#[command(author, version, about = "This is qlty, the Qlty command line interface.", long_version = LONG_VERSION.as_str(), long_about = None)]
+#[command(author, version = QLTY_VERSION, about = "This is qlty, the Qlty command line interface.", long_version = LONG_VERSION.as_str(), long_about = None)]
 pub struct Arguments {
     #[command(subcommand)]
     pub command: Option<Commands>,
@@ -262,5 +262,12 @@ mod tests {
         let arguments = Arguments::try_parse_from(["qlty", "check"]).unwrap();
 
         assert!(arguments.uses_connected_mode());
+    }
+
+    #[test]
+    fn test_version_flag_reports_qlty_version() {
+        use clap::CommandFactory;
+
+        assert_eq!(Arguments::command().get_version(), Some(QLTY_VERSION));
     }
 }

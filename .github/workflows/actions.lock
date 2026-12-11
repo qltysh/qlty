@@ -49,18 +49,11 @@ workflows:
         - 'ruby/setup-ruby@v1.343.0'
         - 'shivammathur/setup-php@2.40.0'
         - 'swatinem/rust-cache@v2.8.0'
-    '.github/workflows/prepare_release.yml':
-        - 'actions/checkout@v5.0.0'
-        - 'actions/create-github-app-token@v2.2.0'
-        - 'anthropics/claude-code-action@v1.0.278'
-        - 'jaxxstorm/action-install-gh-release@v2.1.0'
-        - 'peter-evans/create-pull-request@v7.0.8'
     '.github/workflows/release.yml':
         - 'actions/checkout@v5.0.0'
         - 'actions/create-github-app-token@v2.2.0'
         - 'actions/download-artifact@v4.3.0'
         - 'aws-actions/configure-aws-credentials@v5.0.0'
-        - 'jaxxstorm/action-install-gh-release@v2.1.0'
         - 'octokit/request-action@v3.0.0'
     '.github/workflows/release_installer.yml':
         - 'actions/attest-build-provenance@v3.0.0'
@@ -71,6 +64,8 @@ workflows:
         - 'actions/create-github-app-token@v2.2.0'
         - 'aws-actions/configure-aws-credentials@v5.0.0'
         - 'homebrew/actions@2026.11.02.1'
+    '.github/workflows/release_script.yml':
+        - 'actions/checkout@v5.0.0'
     '.github/workflows/update_linter_versions.yml':
         - 'actions/checkout@v5.0.0'
         - 'actions/github-script@v8.0.0'
@@ -140,13 +135,6 @@ dependencies:
         commit: 'sha1-ea165f8d65b6e75b540449e92b4886f43607fa02'
         owner_id: 44036562
         repo_id: 192625955
-    'anthropics/claude-code-action@v1.0.278':
-        ref: 'v1.0.278'
-        commit: 'sha1-cc98b3ae241b0fcfb6a42a2690751afffecb4452'
-        owner_id: 76263028
-        repo_id: 986421638
-        uses:
-            - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
     'aws-actions/configure-aws-credentials@v5.0.0':
         ref: 'v5.0.0'
         commit: 'sha1-a03048d87541d1d9fcf2ecf528a4a65ba9bd7838'
@@ -177,21 +165,11 @@ dependencies:
         commit: 'sha1-c262868c096d909fc278daa87ed9772967331ea3'
         owner_id: 1503512
         repo_id: 202511568
-    'jaxxstorm/action-install-gh-release@v2.1.0':
-        ref: 'v2.1.0'
-        commit: 'sha1-6096f2a2bbfee498ced520b6922ac2c06e990ed2'
-        owner_id: 1622940
-        repo_id: 265029375
     'octokit/request-action@v3.0.0':
         ref: 'v3.0.0'
         commit: 'sha1-b91aabaa861c777dcdb14e2387e30eddf04619ae'
         owner_id: 3430433
         repo_id: 213507602
-    'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6':
-        ref: 'v2.2.0'
-        commit: 'sha1-0c5077e51419868618aeaa5fe8019c62421857d6'
-        owner_id: 108928776
-        repo_id: 512644635
     'peter-evans/create-pull-request@v7.0.8':
         ref: 'v7.0.8'
         commit: 'sha1-271a8d0340265f705b14b6d32b9829c1cb33d45e'

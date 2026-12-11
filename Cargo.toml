@@ -1,5 +1,6 @@
 [workspace.package]
-version = "0.680.0"
+# Releases stamp their version at build time (qlty-config/build.rs) and tag it
+version = "0.0.0"
 authors = ["Qlty Software Inc."]
 description = "Code quality toolkit"
 documentation = "https://docs.qlty.sh"
@@ -75,18 +76,18 @@ pbjson = "0.7.0"
 pbjson-types = "0.7.0"
 percent-encoding = "2.3.2"
 prost = "0.13.5"
-qlty-analysis = { version = "0.680.0", path = "qlty-analysis" }
-qlty-check = { version = "0.680.0", path = "qlty-check" }
-qlty-cloud = { version = "0.680.0", path = "qlty-cloud" }
-qlty-config = { version = "0.680.0", path = "qlty-config" }
-qlty-coverage = { version = "0.680.0", path = "qlty-coverage" }
-qlty-formats = { version = "0.680.0", path = "qlty-formats" }
-qlty-plugins = { version = "0.680.0", path = "qlty-plugins" }
-qlty-slop-one = { version = "0.680.0", path = "qlty-slop-one" }
-qlty-slop-one-trends = { version = "0.680.0", path = "qlty-slop-one-trends" }
-qlty-smells = { version = "0.680.0", path = "qlty-smells" }
-qlty-test-utilities = { version = "0.680.0", path = "qlty-test-utilities" }
-qlty-types = { version = "0.680.0", path = "qlty-types" }
+qlty-analysis = { path = "qlty-analysis" }
+qlty-check = { path = "qlty-check" }
+qlty-cloud = { path = "qlty-cloud" }
+qlty-config = { path = "qlty-config" }
+qlty-coverage = { path = "qlty-coverage" }
+qlty-formats = { path = "qlty-formats" }
+qlty-plugins = { path = "qlty-plugins" }
+qlty-slop-one = { path = "qlty-slop-one" }
+qlty-slop-one-trends = { path = "qlty-slop-one-trends" }
+qlty-smells = { path = "qlty-smells" }
+qlty-test-utilities = { path = "qlty-test-utilities" }
+qlty-types = { path = "qlty-types" }
 rand = "0.8.5"
 rayon = "1.11.0"
 regex = "1.12.2"

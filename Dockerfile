@@ -14,6 +14,7 @@ COPY rust-toolchain.toml .
 # it will be cached and not re-run unless the dependencies change.
 RUN cargo chef cook --release
 COPY . .
+ARG QLTY_BUILD_VERSION
 # The line compiles the application, and will re-run every code change
 RUN cargo build --release --bin qlty
 RUN mv ./target/release/qlty ./qlty

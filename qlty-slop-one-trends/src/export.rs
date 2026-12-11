@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::{SecondsFormat, Utc};
+use qlty_config::version::QLTY_VERSION;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -277,7 +278,7 @@ fn metadata(
     metadata.insert("manifest_sha256".to_owned(), Value::from(manifest_sha256));
     metadata.insert(
         "report_tool_sha256".to_owned(),
-        Value::from(hex_sha256(env!("CARGO_PKG_VERSION").as_bytes())),
+        Value::from(hex_sha256(QLTY_VERSION.as_bytes())),
     );
     metadata.insert("usage".to_owned(), usage(run, manifest)?);
     metadata.insert(
