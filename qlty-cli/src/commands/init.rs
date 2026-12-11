@@ -239,14 +239,8 @@ impl Init {
         );
         println!();
 
-        cmd!(
-            self.current_exe()?,
-            "check",
-            "--sample",
-            "5",
-            "--no-formatters"
-        )
-        .run()?;
+        self.qlty_with_local_config(&["check", "--sample", "5", "--no-formatters"])?
+            .run()?;
         Ok(())
     }
 
@@ -259,8 +253,14 @@ impl Init {
         );
         println!();
 
-        cmd!(self.current_exe()?, "install").run()?;
+        self.qlty_with_local_config(&["install"])?.run()?;
         Ok(())
+    }
+
+    // These runs use the qlty.toml init just wrote, not the project's Qlty Cloud config.
+    fn qlty_with_local_config(&self, args: &[&str]) -> Result<duct::Expression> {
+        Ok(cmd(self.current_exe()?, args.iter().copied())
+            .env_remove(crate::connected_mode::GATE_ENV_VAR))
     }
 
     fn binary_name(&self) -> Result<String> {
