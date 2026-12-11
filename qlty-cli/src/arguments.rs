@@ -118,9 +118,27 @@ pub enum Commands {
 }
 
 impl Arguments {
-    // Coverage stays out of connected mode until it's decided which config coverage uploads use.
+    // Only commands that run or show what Qlty Cloud analyzes use its config; the rest read .qlty/qlty.toml.
     pub fn uses_connected_mode(&self) -> bool {
-        !matches!(self.command, Some(Commands::Coverage(_)))
+        matches!(
+            &self.command,
+            Some(
+                Commands::Check(_)
+                    | Commands::Fmt(_)
+                    | Commands::Install(_)
+                    | Commands::Smells(_)
+                    | Commands::Metrics(_)
+                    | Commands::Config(config::Arguments {
+                        command: config::Commands::Show(_),
+                    })
+                    | Commands::Plugins(plugins::Arguments {
+                        command: plugins::Commands::List(_),
+                    })
+                    | Commands::Sources(sources::Arguments {
+                        command: sources::Commands::Fetch(_),
+                    })
+            )
+        )
     }
 
     pub fn execute(&self) -> Result<CommandSuccess, CommandError> {
@@ -249,18 +267,81 @@ pub fn is_subcommand(subcommand: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_coverage_does_not_use_connected_mode() {
-        let arguments =
-            Arguments::try_parse_from(["qlty", "coverage", "publish", "lcov.info"]).unwrap();
-
-        assert!(!arguments.uses_connected_mode());
+    fn uses_connected_mode(args: &[&str]) -> bool {
+        Arguments::try_parse_from(args)
+            .unwrap()
+            .uses_connected_mode()
     }
 
     #[test]
     fn test_check_uses_connected_mode() {
-        let arguments = Arguments::try_parse_from(["qlty", "check"]).unwrap();
+        assert!(uses_connected_mode(&["qlty", "check"]));
+    }
 
-        assert!(arguments.uses_connected_mode());
+    #[test]
+    fn test_fmt_uses_connected_mode() {
+        assert!(uses_connected_mode(&["qlty", "fmt"]));
+    }
+
+    #[test]
+    fn test_install_uses_connected_mode() {
+        assert!(uses_connected_mode(&["qlty", "install"]));
+    }
+
+    #[test]
+    fn test_smells_uses_connected_mode() {
+        assert!(uses_connected_mode(&["qlty", "smells"]));
+    }
+
+    #[test]
+    fn test_metrics_uses_connected_mode() {
+        assert!(uses_connected_mode(&["qlty", "metrics"]));
+    }
+
+    #[test]
+    fn test_config_show_uses_connected_mode() {
+        assert!(uses_connected_mode(&["qlty", "config", "show"]));
+    }
+
+    #[test]
+    fn test_plugins_list_uses_connected_mode() {
+        assert!(uses_connected_mode(&["qlty", "plugins", "list"]));
+    }
+
+    #[test]
+    fn test_sources_fetch_uses_connected_mode() {
+        assert!(uses_connected_mode(&["qlty", "sources", "fetch"]));
+    }
+
+    #[test]
+    fn test_config_validate_does_not_use_connected_mode() {
+        assert!(!uses_connected_mode(&["qlty", "config", "validate"]));
+    }
+
+    #[test]
+    fn test_init_does_not_use_connected_mode() {
+        assert!(!uses_connected_mode(&["qlty", "init"]));
+    }
+
+    #[test]
+    fn test_plugins_enable_does_not_use_connected_mode() {
+        assert!(!uses_connected_mode(&[
+            "qlty", "plugins", "enable", "eslint"
+        ]));
+    }
+
+    #[test]
+    fn test_coverage_does_not_use_connected_mode() {
+        assert!(!uses_connected_mode(&[
+            "qlty",
+            "coverage",
+            "publish",
+            "lcov.info"
+        ]));
+    }
+
+    #[test]
+    fn test_build_does_not_use_connected_mode() {
+        assert!(!uses_connected_mode(&["qlty", "build"]));
     }
 }
