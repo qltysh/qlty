@@ -6,6 +6,10 @@
 
 - Download a dated Rust nightly or beta pinned under `[runtimes.enabled]`, such as `rust = "nightly-2026-11-01"`, from its date directory on static.rust-lang.org. The install failed with a 404 before (#3080)
 
+### Security
+
+- Check each `terraform` plugin download against a SHA-256 checksum pinned in the plugin definition before installing it, and refuse a download that doesn't match. The checksums come from HashiCorp's signed checksum files and cover every stable Terraform 1.x release this version of Qlty knows about. Qlty also refuses a Terraform version with no pinned checksum, such as a newer release: pin a version Qlty knows, or set `allow_unverified_download = true` on the plugin's `[[plugin]]` entry in `qlty.toml` to install it unverified. Terraform reinstalls once on its next run. Plugin definitions can pin checksums for their own downloads under `[plugins.downloads.<name>.sha256."<version>"]`, keyed by platform such as `linux_x86_64`
+
 ## v0.680.0 (2026-12-09)
 
 ### Fixed

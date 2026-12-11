@@ -1,5 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, Default, JsonSchema)]
@@ -80,6 +81,12 @@ pub struct System {
     pub os: OperatingSystem,
 }
 
+impl System {
+    pub fn platform(&self) -> String {
+        format!("{}_{}", self.os.as_str(), self.cpu.as_str())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, JsonSchema)]
 pub struct DownloadDef {
     pub binary_name: Option<String>,
@@ -89,6 +96,12 @@ pub struct DownloadDef {
 
     #[serde(rename = "system")]
     pub systems: Vec<System>,
+
+    /// SHA-256 digests of the downloaded files, by version and then by platform, such as
+    /// `linux_x86_64`. Once any are declared, a version without one for the current
+    /// platform is not installed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sha256: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for DownloadDef {
@@ -97,7 +110,20 @@ impl Default for DownloadDef {
             binary_name: None,
             strip_components: default_strip_components(),
             systems: vec![],
+            sha256: BTreeMap::new(),
         }
+    }
+}
+
+impl DownloadDef {
+    pub fn verifies_checksums(&self) -> bool {
+        !self.sha256.is_empty()
+    }
+
+    pub fn pinned_sha256(&self, version: &str, system: &System) -> Option<&String> {
+        self.sha256
+            .get(version)
+            .and_then(|platforms| platforms.get(&system.platform()))
     }
 }
 

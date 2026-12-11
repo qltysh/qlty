@@ -229,6 +229,8 @@ fn configure_plugin(
         plugin_def.fetch = enabled_plugin.fetch.clone();
         plugin_def.package_filters = enabled_plugin.package_filters.clone();
         plugin_def.prefix = enabled_plugin.prefix.clone();
+        plugin_def.allow_unverified_download =
+            enabled_plugin.allow_unverified_download.unwrap_or(false);
 
         plugin_def
             .extra_packages
@@ -613,6 +615,56 @@ mod test {
         assert_eq!(plugins[0].plugin.prefix, Some("prefix".to_string()));
         assert_eq!(plugins[1].name, "enabled");
         assert_eq!(plugins[1].plugin.prefix, Some("".to_string()));
+    }
+
+    fn planner_with_enabled_plugin(enabled_plugin: EnabledPlugin) -> Planner {
+        let mut plugin_defs = HashMap::new();
+        plugin_defs.insert(
+            "enabled".to_string(),
+            PluginDef {
+                drivers: vec![("test".to_string(), DriverDef::default())]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        );
+
+        build_planner(QltyConfig {
+            plugin: vec![enabled_plugin],
+            plugins: PluginsConfig {
+                downloads: HashMap::new(),
+                releases: HashMap::new(),
+                definitions: plugin_defs,
+            },
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn test_allow_unverified_download_from_enabled_plugin() {
+        let planner = planner_with_enabled_plugin(EnabledPlugin {
+            name: "enabled".to_string(),
+            drivers: vec![ALL.to_string()],
+            allow_unverified_download: Some(true),
+            ..Default::default()
+        });
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(plugins[0].plugin.allow_unverified_download);
+    }
+
+    #[test]
+    fn test_unverified_downloads_not_allowed_by_default() {
+        let planner = planner_with_enabled_plugin(EnabledPlugin {
+            name: "enabled".to_string(),
+            drivers: vec![ALL.to_string()],
+            ..Default::default()
+        });
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(!plugins[0].plugin.allow_unverified_download);
     }
 
     #[test]

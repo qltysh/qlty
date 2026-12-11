@@ -579,6 +579,9 @@ fn merge_enabled_plugins(existing: &EnabledPlugin, new: &EnabledPlugin) -> Enabl
         mode: Some(merged_mode),
         version,
         skip_upstream: new.skip_upstream.or(existing.skip_upstream),
+        allow_unverified_download: new
+            .allow_unverified_download
+            .or(existing.allow_unverified_download),
         package_file: new.package_file.clone().or(existing.package_file.clone()),
         triggers: prioritize_new_array(&existing.triggers, &new.triggers),
         fetch: prioritize_new_array(&existing.fetch, &new.fetch),
@@ -1017,6 +1020,7 @@ mod test {
             version: "1.0.0".to_string(),
             triggers: vec![CheckTrigger::Manual],
             skip_upstream: Some(true),
+            allow_unverified_download: Some(true),
             package_file: Some("package1".to_string()),
             fetch: vec![PluginFetch {
                 url: "url1".to_string(),
@@ -1039,6 +1043,7 @@ mod test {
             version: "2.0.0".to_string(),
             triggers: vec![CheckTrigger::PreCommit],
             skip_upstream: Some(false),
+            allow_unverified_download: Some(false),
             package_file: Some("package2".to_string()),
             fetch: vec![PluginFetch {
                 url: "url2".to_string(),
@@ -1062,6 +1067,7 @@ mod test {
         assert_eq!(merged.version, "2.0.0");
         assert_eq!(merged.triggers, vec![CheckTrigger::PreCommit]);
         assert_eq!(merged.skip_upstream, Some(false));
+        assert_eq!(merged.allow_unverified_download, Some(false));
         assert_eq!(merged.package_file, Some("package2".to_string()));
         assert_eq!(merged.fetch.len(), 1);
         assert_eq!(merged.package_filters, vec!["filter2"]);
@@ -1289,6 +1295,7 @@ mod test {
                 version: "1.0.0".to_string(),
                 triggers: vec![CheckTrigger::Manual],
                 skip_upstream: Some(true),
+                allow_unverified_download: None,
                 package_file: Some("package1".to_string()),
                 fetch: vec![PluginFetch {
                     url: "url1".to_string(),
@@ -1310,6 +1317,7 @@ mod test {
                 version: "2.0.0".to_string(),
                 triggers: vec![CheckTrigger::PreCommit],
                 skip_upstream: Some(false),
+                allow_unverified_download: None,
                 package_file: Some("package2".to_string()),
                 fetch: vec![PluginFetch {
                     url: "url2".to_string(),
