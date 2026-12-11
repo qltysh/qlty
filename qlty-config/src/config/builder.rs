@@ -829,6 +829,56 @@ mod test {
         assert!(warnings.is_empty(), "Unexpected warnings: {:?}", warnings);
     }
 
+    fn plugin_allowing_unverified_download() -> toml::Value {
+        Table(toml! {
+            config_version = "0"
+
+            [[plugin]]
+            name = "terraform"
+            version = "1.5.7"
+            allow_unverified_download = true
+
+            [plugins.definitions.terraform]
+            downloads = ["terraform"]
+        })
+    }
+
+    #[test]
+    fn test_allow_unverified_download_loads_from_toml() {
+        let config = Builder::toml_to_config(plugin_allowing_unverified_download()).unwrap();
+
+        assert_eq!(config.plugin[0].allow_unverified_download, Some(true));
+    }
+
+    #[test]
+    fn test_allow_unverified_download_emits_no_warning() {
+        let _ctx = WarningTestContext::new();
+
+        Builder::toml_to_config(plugin_allowing_unverified_download()).unwrap();
+
+        assert_eq!(collected_warnings(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_unknown_download_checksum_platform_is_rejected() {
+        let config: toml::Table = toml::from_str(
+            r#"
+            config_version = "0"
+
+            [[plugins.downloads.terraform.system]]
+            cpu = "aarch64"
+            os = "macos"
+            url = "https://example.com/terraform"
+
+            [plugins.downloads.terraform.sha256."1.16.0"]
+            darwin_arm64 = "0000000000000000000000000000000000000000000000000000000000000000"
+            "#,
+        )
+        .unwrap();
+
+        assert!(Builder::toml_to_config(Table(config)).is_err());
+    }
+
     #[test]
     fn test_unknown_fields_emit_warning() {
         let _ctx = WarningTestContext::new();

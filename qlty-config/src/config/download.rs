@@ -82,8 +82,52 @@ pub struct System {
 }
 
 impl System {
-    pub fn platform(&self) -> String {
-        format!("{}_{}", self.os.as_str(), self.cpu.as_str())
+    pub fn platform(&self) -> SystemPlatform {
+        match (&self.os, &self.cpu) {
+            (OperatingSystem::Linux, Cpu::X86_64) => SystemPlatform::LinuxX86_64,
+            (OperatingSystem::Linux, Cpu::Aarch64) => SystemPlatform::LinuxAarch64,
+            (OperatingSystem::MacOS, Cpu::X86_64) => SystemPlatform::MacosX86_64,
+            (OperatingSystem::MacOS, Cpu::Aarch64) => SystemPlatform::MacosAarch64,
+            (OperatingSystem::Windows, Cpu::X86_64) => SystemPlatform::WindowsX86_64,
+            (OperatingSystem::Windows, Cpu::Aarch64) => SystemPlatform::WindowsAarch64,
+        }
+    }
+}
+
+#[derive(
+    Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, JsonSchema,
+)]
+pub enum SystemPlatform {
+    #[serde(rename = "linux_x86_64")]
+    LinuxX86_64,
+    #[serde(rename = "linux_aarch64")]
+    LinuxAarch64,
+    #[serde(rename = "macos_x86_64")]
+    MacosX86_64,
+    #[serde(rename = "macos_aarch64")]
+    MacosAarch64,
+    #[serde(rename = "windows_x86_64")]
+    WindowsX86_64,
+    #[serde(rename = "windows_aarch64")]
+    WindowsAarch64,
+}
+
+impl SystemPlatform {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::LinuxX86_64 => "linux_x86_64",
+            Self::LinuxAarch64 => "linux_aarch64",
+            Self::MacosX86_64 => "macos_x86_64",
+            Self::MacosAarch64 => "macos_aarch64",
+            Self::WindowsX86_64 => "windows_x86_64",
+            Self::WindowsAarch64 => "windows_aarch64",
+        }
+    }
+}
+
+impl std::fmt::Display for SystemPlatform {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -101,7 +145,7 @@ pub struct DownloadDef {
     /// `linux_x86_64`. Once any are declared, a version without one for the current
     /// platform is not installed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub sha256: BTreeMap<String, BTreeMap<String, String>>,
+    pub sha256: BTreeMap<String, BTreeMap<SystemPlatform, String>>,
 }
 
 impl Default for DownloadDef {

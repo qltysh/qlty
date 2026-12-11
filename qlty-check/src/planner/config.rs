@@ -5,6 +5,7 @@ use anyhow::{anyhow, Result};
 use qlty_analysis::workspace_entries::TargetMode;
 use qlty_config::config::{DriverDef, EnabledPlugin, IssueMode, Platform, PluginDef};
 use semver::{Version, VersionReq};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tracing::{debug, trace, warn};
 
@@ -135,7 +136,25 @@ fn configure_plugins(planner: &Planner) -> Result<Vec<ActivePlugin>> {
         });
     }
 
+    share_allow_unverified_download(&mut enabled_plugins);
+
     Ok(enabled_plugins)
+}
+
+// Plugin entries with the same name and version share one installed tool, so an entry that
+// allows an unverified download allows it for all of them.
+fn share_allow_unverified_download(plugins: &mut [ActivePlugin]) {
+    let allowed: HashSet<(String, Option<String>)> = plugins
+        .iter()
+        .filter(|active| active.plugin.allow_unverified_download)
+        .map(|active| (active.name.clone(), active.plugin.version.clone()))
+        .collect();
+
+    for active in plugins.iter_mut() {
+        if allowed.contains(&(active.name.clone(), active.plugin.version.clone())) {
+            active.plugin.allow_unverified_download = true;
+        }
+    }
 }
 
 pub fn plugin_supported_on_platform(plugin_def: &PluginDef, plugin_name: &str) -> bool {
@@ -618,6 +637,10 @@ mod test {
     }
 
     fn planner_with_enabled_plugin(enabled_plugin: EnabledPlugin) -> Planner {
+        planner_with_enabled_plugins(vec![enabled_plugin])
+    }
+
+    fn planner_with_enabled_plugins(enabled_plugins: Vec<EnabledPlugin>) -> Planner {
         let mut plugin_defs = HashMap::new();
         plugin_defs.insert(
             "enabled".to_string(),
@@ -630,7 +653,7 @@ mod test {
         );
 
         build_planner(QltyConfig {
-            plugin: vec![enabled_plugin],
+            plugin: enabled_plugins,
             plugins: PluginsConfig {
                 downloads: HashMap::new(),
                 releases: HashMap::new(),
@@ -652,6 +675,56 @@ mod test {
         let plugins = enabled_plugins(&planner).unwrap();
 
         assert!(plugins[0].plugin.allow_unverified_download);
+    }
+
+    #[test]
+    fn test_allow_unverified_download_covers_entries_with_the_same_version() {
+        let planner = planner_with_enabled_plugins(vec![
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("a".to_string()),
+                drivers: vec![ALL.to_string()],
+                allow_unverified_download: Some(true),
+                ..Default::default()
+            },
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("b".to_string()),
+                drivers: vec![ALL.to_string()],
+                ..Default::default()
+            },
+        ]);
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(plugins[1].plugin.allow_unverified_download);
+    }
+
+    #[test]
+    fn test_allow_unverified_download_does_not_cover_other_versions() {
+        let planner = planner_with_enabled_plugins(vec![
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("a".to_string()),
+                drivers: vec![ALL.to_string()],
+                allow_unverified_download: Some(true),
+                ..Default::default()
+            },
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "2.0.0".to_string(),
+                prefix: Some("b".to_string()),
+                drivers: vec![ALL.to_string()],
+                ..Default::default()
+            },
+        ]);
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(!plugins[1].plugin.allow_unverified_download);
     }
 
     #[test]

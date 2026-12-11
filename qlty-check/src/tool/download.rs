@@ -6,12 +6,16 @@ use crate::ui::{ProgressBar, ProgressTask};
 use anyhow::Context as _;
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
+use console::style;
 use flate2::read::GzDecoder;
 use itertools::Itertools;
 use qlty_analysis::utils::fs::path_to_string;
 use qlty_config::config::PluginDef;
-use qlty_config::config::{Cpu, DownloadDef, DownloadFileType, OperatingSystem, System};
+use qlty_config::config::{
+    Cpu, DownloadDef, DownloadFileType, OperatingSystem, System, SystemPlatform,
+};
 use qlty_config::http;
+use qlty_config::warn_once;
 use qlty_types::analysis::v1::Installation;
 use sha2::Digest;
 use sha2::Sha256;
@@ -51,6 +55,7 @@ pub struct Download {
     pub tool_name: String,
     pub version: String,
     def: DownloadDef,
+    allow_unverified: bool,
 }
 
 impl Download {
@@ -59,7 +64,13 @@ impl Download {
             def: def.to_owned(),
             tool_name: tool_name.to_string(),
             version: version.to_string(),
+            allow_unverified: false,
         }
+    }
+
+    pub fn allowing_unverified(mut self, allow_unverified: bool) -> Self {
+        self.allow_unverified = allow_unverified;
+        self
     }
 
     fn system(&self) -> Result<&System> {
@@ -110,7 +121,7 @@ impl Download {
             .and_then(|system| self.def.pinned_sha256(&self.version, system))
     }
 
-    fn expected_sha256(&self, allow_unverified: bool) -> Result<Option<String>> {
+    fn expected_sha256(&self) -> Result<Option<String>> {
         if !self.def.verifies_checksums() {
             return Ok(None);
         }
@@ -121,28 +132,34 @@ impl Download {
 
         let platform = self.system()?.platform();
 
-        if allow_unverified {
-            warn!(
+        if self.allow_unverified {
+            let message = format!(
                 "Installing {} {} on {} without verifying it, because no SHA-256 checksum is pinned for it and allow_unverified_download is set",
                 self.tool_name, self.version, platform
             );
+            warn!("{}", message);
+            warn_once(&format!(
+                "{} {}",
+                style("WARNING:").bold().yellow(),
+                message
+            ));
             return Ok(None);
         }
 
         bail!(
-            "No SHA-256 checksum is pinned for {} {} on {}, so it can't be verified. Versions Qlty can verify: {}. Use one of those, or set `allow_unverified_download = true` on the plugin's [[plugin]] entry in qlty.toml to install it without verification.",
+            "No SHA-256 checksum is pinned for {} {} on {}, so it can't be verified. Versions Qlty can verify: {}. Use one of those, or set `allow_unverified_download = true` on the plugin's [[plugin]] entry in qlty.toml (or in the analysis config in Qlty Cloud, if Qlty is using that) to install it without verification.",
             self.tool_name,
             self.version,
             platform,
-            self.verifiable_versions(&platform)
+            self.verifiable_versions(platform)
         )
     }
 
-    fn verifiable_versions(&self, platform: &str) -> String {
+    fn verifiable_versions(&self, platform: SystemPlatform) -> String {
         self.def
             .sha256
             .iter()
-            .filter(|(_, platforms)| platforms.contains_key(platform))
+            .filter(|(_, platforms)| platforms.contains_key(&platform))
             .map(|(version, _)| version)
             .join(", ")
     }
@@ -152,8 +169,11 @@ impl Download {
         hasher.update(&self.url()?);
         hasher.update(format!("{:?}", self.file_type()));
 
-        if let Some(sha256) = self.pinned_sha256() {
-            hasher.update(sha256);
+        if self.def.verifies_checksums() {
+            match self.pinned_sha256() {
+                Some(sha256) => hasher.update(sha256),
+                None => hasher.update(format!("unverified:{}", self.allow_unverified)),
+            }
         }
 
         Ok(())
@@ -162,25 +182,17 @@ impl Download {
     pub fn install(&self, tool: &dyn Tool) -> Result<()> {
         let directory = PathBuf::from(tool.directory());
         let tool_name = tool.name();
-        let allow_unverified = tool
-            .plugin()
-            .is_some_and(|plugin| plugin.allow_unverified_download);
         let mut installation = initialize_installation(tool)?;
 
-        let result = self.download_and_install(&directory, &tool_name, allow_unverified);
+        let result = self.download_and_install(&directory, &tool_name);
 
         finalize_installation_from_download_result(self, &mut installation, &result)?;
 
         result
     }
 
-    fn download_and_install(
-        &self,
-        directory: &Path,
-        tool_name: &str,
-        allow_unverified: bool,
-    ) -> Result<()> {
-        let expected_sha256 = self.expected_sha256(allow_unverified)?;
+    fn download_and_install(&self, directory: &Path, tool_name: &str) -> Result<()> {
+        let expected_sha256 = self.expected_sha256()?;
         let file = download_to_tempfile(&self.url()?)?;
         self.install_file(file, directory, tool_name, expected_sha256.as_deref())
     }
@@ -594,6 +606,27 @@ mod test {
         Download::new(&def, "tool", "1.0.0")
     }
 
+    fn unpinned_version_error() -> String {
+        format!(
+            "No SHA-256 checksum is pinned for tool 2.0.0 on {}, so it can't be verified. Versions Qlty can verify: 1.0.0. Use one of those, or set `allow_unverified_download = true` on the plugin's [[plugin]] entry in qlty.toml (or in the analysis config in Qlty Cloud, if Qlty is using that) to install it without verification.",
+            host_system().platform()
+        )
+    }
+
+    fn fingerprint(download: &Download) -> String {
+        let mut hasher = Sha256::new();
+        download.update_hash(&mut hasher, "tool").unwrap();
+        format!("{:x}", hasher.finalize())
+    }
+
+    fn fingerprint_without_checksums(version: &str) -> String {
+        let hasher = Sha256::new()
+            .chain_update("tool")
+            .chain_update(format!("https://example.com/tool-{version}"))
+            .chain_update("Executable");
+        format!("{:x}", hasher.finalize())
+    }
+
     fn file_containing(contents: &[u8]) -> File {
         let mut file = tempfile().unwrap();
         file.write_all(contents).unwrap();
@@ -707,35 +740,43 @@ mod test {
     #[test]
     fn expected_sha256_is_the_pinned_checksum() {
         assert_eq!(
-            pinned_download("1.0.0").expected_sha256(false).unwrap(),
+            pinned_download("1.0.0").expected_sha256().unwrap(),
             Some(BINARY_SHA256.to_string())
         );
     }
 
     #[test]
     fn expected_sha256_rejects_a_version_without_a_pinned_checksum() {
-        let error = pinned_download("2.0.0").expected_sha256(false).unwrap_err();
+        let error = pinned_download("2.0.0").expected_sha256().unwrap_err();
 
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "No SHA-256 checksum is pinned for tool 2.0.0 on {}, so it can't be verified. Versions Qlty can verify: 1.0.0. Use one of those, or set `allow_unverified_download = true` on the plugin's [[plugin]] entry in qlty.toml to install it without verification.",
-                host_system().platform()
-            )
-        );
+        assert_eq!(error.to_string(), unpinned_version_error());
+    }
+
+    #[test]
+    fn download_and_install_refuses_an_unpinned_version_before_downloading() {
+        let directory = tempdir().unwrap();
+
+        let error = pinned_download("2.0.0")
+            .download_and_install(directory.path(), "tool")
+            .unwrap_err();
+
+        assert_eq!(error.to_string(), unpinned_version_error());
     }
 
     #[test]
     fn expected_sha256_allows_an_unpinned_version_when_unverified_downloads_are_allowed() {
         assert_eq!(
-            pinned_download("2.0.0").expected_sha256(true).unwrap(),
+            pinned_download("2.0.0")
+                .allowing_unverified(true)
+                .expected_sha256()
+                .unwrap(),
             None
         );
     }
 
     #[test]
     fn expected_sha256_is_none_for_a_download_without_checksums() {
-        assert_eq!(unpinned_download().expected_sha256(false).unwrap(), None);
+        assert_eq!(unpinned_download().expected_sha256().unwrap(), None);
     }
 
     #[test]
@@ -796,16 +837,34 @@ mod test {
 
     #[test]
     fn update_hash_includes_the_pinned_checksum() {
-        let mut pinned = Sha256::new();
-        pinned_download("1.0.0")
-            .update_hash(&mut pinned, "tool")
-            .unwrap();
-        let mut unpinned = Sha256::new();
-        unpinned_download()
-            .update_hash(&mut unpinned, "tool")
-            .unwrap();
+        assert_ne!(
+            fingerprint(&pinned_download("1.0.0")),
+            fingerprint_without_checksums("1.0.0")
+        );
+    }
 
-        assert_ne!(pinned.finalize(), unpinned.finalize());
+    #[test]
+    fn update_hash_is_unchanged_for_a_download_without_checksums() {
+        assert_eq!(
+            fingerprint(&unpinned_download()),
+            fingerprint_without_checksums("1.0.0")
+        );
+    }
+
+    #[test]
+    fn update_hash_marks_an_unverified_install() {
+        assert_ne!(
+            fingerprint(&pinned_download("2.0.0").allowing_unverified(true)),
+            fingerprint_without_checksums("2.0.0")
+        );
+    }
+
+    #[test]
+    fn update_hash_separates_unverified_installs_by_whether_they_are_allowed() {
+        assert_ne!(
+            fingerprint(&pinned_download("2.0.0").allowing_unverified(true)),
+            fingerprint(&pinned_download("2.0.0"))
+        );
     }
 
     #[test]

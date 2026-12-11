@@ -8,7 +8,7 @@
 
 ### Security
 
-- Check `terraform` plugin downloads against SHA-256 checksums pinned in the plugin definition, and refuse a download that doesn't match. The checksums come from HashiCorp's signed checksum files and cover the default Terraform version and a few others in common use. Qlty also refuses a Terraform version with no pinned checksum, and the error lists the versions it can verify: use one of those, or set `allow_unverified_download = true` on the plugin's `[[plugin]]` entry in `qlty.toml` to install it unverified. A pinned version reinstalls once on its next run so Qlty can verify it. Plugin definitions can pin checksums for their own downloads under `[plugins.downloads.<name>.sha256."<version>"]`, keyed by platform such as `linux_x86_64` (#3098)
+- Check `terraform` plugin downloads against SHA-256 checksums pinned in the plugin definition, and refuse a download that doesn't match. The checksums come from HashiCorp's signed checksum files and cover the default Terraform version and a few others in common use. Qlty also refuses a Terraform version with no pinned checksum, including one installed by an earlier Qlty, and the error lists the versions it can verify: use one of those, or set `allow_unverified_download = true` on the plugin's `[[plugin]]` entry in `qlty.toml` to install it unverified. That setting covers every `[[plugin]]` entry for the same plugin and version. Terraform reinstalls once on its next run so Qlty can verify it, or record that it was installed unverified. Plugin definitions can pin checksums for their own downloads under `[plugins.downloads.<name>.sha256."<version>"]`, keyed by platform such as `linux_x86_64` (#3098)
 
 ## v0.680.0 (2026-12-09)
 

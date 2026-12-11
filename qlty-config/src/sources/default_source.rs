@@ -49,7 +49,7 @@ impl SourceFetch for DefaultSource {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::config::{Builder, PluginDef};
+    use crate::config::{Builder, PluginDef, SystemPlatform};
     use crate::QltyConfig;
 
     fn default_config() -> QltyConfig {
@@ -103,7 +103,7 @@ mod test {
         let config = default_config();
 
         assert_eq!(
-            config.plugins.downloads["terraform"].sha256["1.16.0"]["linux_x86_64"],
+            config.plugins.downloads["terraform"].sha256["1.16.0"][&SystemPlatform::LinuxX86_64],
             "41d05b927aa174f15d1228c4eba832a323b716c68b415ef5a00179f46cc602d3"
         );
     }

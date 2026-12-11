@@ -117,7 +117,8 @@ impl ToolBuilder<'_> {
 
         Ok(Box::new(DownloadTool {
             plugin_name: self.plugin_name.to_string(),
-            download: Download::new(download_def, download_name, plugin_version),
+            download: Download::new(download_def, download_name, plugin_version)
+                .allowing_unverified(self.plugin.allow_unverified_download),
             plugin: self.plugin.clone(),
         }))
     }
@@ -198,5 +199,55 @@ impl ToolBuilder<'_> {
             }),
             Runtime::Php => Box::new(php::Php::new(version)),
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::tool::download::{system_arch, system_os};
+    use qlty_config::config::{DownloadDef, System};
+    use std::collections::BTreeMap;
+
+    fn download_def() -> DownloadDef {
+        let system = System {
+            url: "https://example.com/tool-${version}".to_string(),
+            cpu: system_arch(),
+            os: system_os(),
+        };
+        DownloadDef {
+            sha256: BTreeMap::from([(
+                "1.0.0".to_string(),
+                BTreeMap::from([(system.platform(), "0".repeat(64))]),
+            )]),
+            systems: vec![system],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn build_tool_passes_allow_unverified_download_to_the_download() {
+        let mut config = QltyConfig::default();
+        config
+            .plugins
+            .downloads
+            .insert("tool".to_string(), download_def());
+        let plugin = PluginDef {
+            downloads: vec!["tool".to_string()],
+            version: Some("2.0.0".to_string()),
+            allow_unverified_download: true,
+            ..Default::default()
+        };
+        let expected = DownloadTool {
+            plugin_name: "tool".to_string(),
+            download: Download::new(&download_def(), "tool", "2.0.0").allowing_unverified(true),
+            plugin: plugin.clone(),
+        };
+
+        let tool = ToolBuilder::new(&config, "tool", &plugin)
+            .build_tool()
+            .unwrap();
+
+        assert_eq!(tool.fingerprint(), expected.fingerprint());
     }
 }
