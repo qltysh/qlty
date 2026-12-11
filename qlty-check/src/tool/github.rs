@@ -53,6 +53,7 @@ impl GitHubRelease {
             binary_name: self.def.binary_name.clone(),
             strip_components: self.def.strip_components,
             systems,
+            ..Default::default()
         })
     }
 

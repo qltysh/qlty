@@ -5,6 +5,7 @@ use anyhow::{anyhow, Result};
 use qlty_analysis::workspace_entries::TargetMode;
 use qlty_config::config::{DriverDef, EnabledPlugin, IssueMode, Platform, PluginDef};
 use semver::{Version, VersionReq};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tracing::{debug, trace, warn};
 
@@ -89,6 +90,7 @@ fn skip_plugins(
 
 fn configure_plugins(planner: &Planner) -> Result<Vec<ActivePlugin>> {
     trace!("Configuring plugins...");
+    let unverified_downloads_allowed = unverified_downloads_allowed(&planner.config.plugin);
     let mut enabled_plugins = vec![];
 
     for enabled_plugin in &planner.config.plugin {
@@ -128,7 +130,9 @@ fn configure_plugins(planner: &Planner) -> Result<Vec<ActivePlugin>> {
         }
 
         let name = &enabled_plugin.name;
-        let plugin = configure_plugin(planner, name, enabled_plugin)?;
+        let mut plugin = configure_plugin(planner, name, enabled_plugin)?;
+        plugin.allow_unverified_download = unverified_downloads_allowed
+            .contains(&(name.as_str(), enabled_plugin.version.as_str()));
         enabled_plugins.push(ActivePlugin {
             name: name.to_string(),
             plugin,
@@ -136,6 +140,23 @@ fn configure_plugins(planner: &Planner) -> Result<Vec<ActivePlugin>> {
     }
 
     Ok(enabled_plugins)
+}
+
+// Plugin entries with the same name and version share one installed tool, so an entry that
+// allows an unverified download allows it for all of them, including in runs where its
+// triggers or skip_upstream leave it inactive.
+fn unverified_downloads_allowed(enabled_plugins: &[EnabledPlugin]) -> HashSet<(&str, &str)> {
+    enabled_plugins
+        .iter()
+        .filter(|enabled_plugin| enabled_plugin.mode != Some(IssueMode::Disabled))
+        .filter(|enabled_plugin| enabled_plugin.allow_unverified_download.unwrap_or(false))
+        .map(|enabled_plugin| {
+            (
+                enabled_plugin.name.as_str(),
+                enabled_plugin.version.as_str(),
+            )
+        })
+        .collect()
 }
 
 pub fn plugin_supported_on_platform(plugin_def: &PluginDef, plugin_name: &str) -> bool {
@@ -306,7 +327,7 @@ mod test {
         CheckFilter, Settings,
     };
     use qlty_config::{
-        config::{DriverDef, PluginFetch, PluginsConfig},
+        config::{CheckTrigger, DriverDef, PluginFetch, PluginsConfig},
         QltyConfig, Workspace,
     };
     use qlty_types::analysis::v1::ExecutionVerb;
@@ -613,6 +634,162 @@ mod test {
         assert_eq!(plugins[0].plugin.prefix, Some("prefix".to_string()));
         assert_eq!(plugins[1].name, "enabled");
         assert_eq!(plugins[1].plugin.prefix, Some("".to_string()));
+    }
+
+    fn planner_with_enabled_plugin(enabled_plugin: EnabledPlugin) -> Planner {
+        planner_with_enabled_plugins(vec![enabled_plugin])
+    }
+
+    fn planner_with_enabled_plugins(enabled_plugins: Vec<EnabledPlugin>) -> Planner {
+        let mut plugin_defs = HashMap::new();
+        plugin_defs.insert(
+            "enabled".to_string(),
+            PluginDef {
+                drivers: vec![("test".to_string(), DriverDef::default())]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        );
+
+        build_planner(QltyConfig {
+            plugin: enabled_plugins,
+            plugins: PluginsConfig {
+                downloads: HashMap::new(),
+                releases: HashMap::new(),
+                definitions: plugin_defs,
+            },
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn test_allow_unverified_download_from_enabled_plugin() {
+        let planner = planner_with_enabled_plugin(EnabledPlugin {
+            name: "enabled".to_string(),
+            drivers: vec![ALL.to_string()],
+            allow_unverified_download: Some(true),
+            ..Default::default()
+        });
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(plugins[0].plugin.allow_unverified_download);
+    }
+
+    #[test]
+    fn test_allow_unverified_download_covers_entries_with_the_same_version() {
+        let planner = planner_with_enabled_plugins(vec![
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("a".to_string()),
+                drivers: vec![ALL.to_string()],
+                allow_unverified_download: Some(true),
+                ..Default::default()
+            },
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("b".to_string()),
+                drivers: vec![ALL.to_string()],
+                ..Default::default()
+            },
+        ]);
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(plugins[1].plugin.allow_unverified_download);
+    }
+
+    #[test]
+    fn test_allow_unverified_download_covers_entries_from_an_inactive_entry() {
+        let planner = planner_with_enabled_plugins(vec![
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("a".to_string()),
+                drivers: vec![ALL.to_string()],
+                triggers: vec![CheckTrigger::PreCommit],
+                allow_unverified_download: Some(true),
+                ..Default::default()
+            },
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("b".to_string()),
+                drivers: vec![ALL.to_string()],
+                ..Default::default()
+            },
+        ]);
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(plugins[0].plugin.allow_unverified_download);
+    }
+
+    #[test]
+    fn test_allow_unverified_download_ignores_a_disabled_entry() {
+        let planner = planner_with_enabled_plugins(vec![
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("a".to_string()),
+                drivers: vec![ALL.to_string()],
+                mode: Some(IssueMode::Disabled),
+                allow_unverified_download: Some(true),
+                ..Default::default()
+            },
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("b".to_string()),
+                drivers: vec![ALL.to_string()],
+                ..Default::default()
+            },
+        ]);
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(!plugins[0].plugin.allow_unverified_download);
+    }
+
+    #[test]
+    fn test_allow_unverified_download_does_not_cover_other_versions() {
+        let planner = planner_with_enabled_plugins(vec![
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "1.0.0".to_string(),
+                prefix: Some("a".to_string()),
+                drivers: vec![ALL.to_string()],
+                allow_unverified_download: Some(true),
+                ..Default::default()
+            },
+            EnabledPlugin {
+                name: "enabled".to_string(),
+                version: "2.0.0".to_string(),
+                prefix: Some("b".to_string()),
+                drivers: vec![ALL.to_string()],
+                ..Default::default()
+            },
+        ]);
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(!plugins[1].plugin.allow_unverified_download);
+    }
+
+    #[test]
+    fn test_unverified_downloads_not_allowed_by_default() {
+        let planner = planner_with_enabled_plugin(EnabledPlugin {
+            name: "enabled".to_string(),
+            drivers: vec![ALL.to_string()],
+            ..Default::default()
+        });
+
+        let plugins = enabled_plugins(&planner).unwrap();
+
+        assert!(!plugins[0].plugin.allow_unverified_download);
     }
 
     #[test]
