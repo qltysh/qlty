@@ -1,0 +1,41 @@
+name: Release Script
+on:
+  pull_request:
+    paths:
+      - .github/scripts/**
+      - .github/workflows/release_script.yml
+      - CHANGELOG.md
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Test the release script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: .github/scripts/package-lock.json
+
+      - name: Install dependencies
+        working-directory: .github/scripts
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        working-directory: .github/scripts
+        run: npm run typecheck
+
+      - name: Run tests
+        working-directory: .github/scripts
+        run: npm test
+
+      - name: Check that a release can read CHANGELOG.md
+        run: node .github/scripts/release.ts check

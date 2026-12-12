@@ -2,13 +2,10 @@ name: Release
 on:
   workflow_call:
     inputs:
-      workflow_run_id:
+      version:
+        description: "The version to release, such as 0.681.0"
         required: true
         type: string
-      pre-release:
-        required: false
-        type: boolean
-        default: true
     secrets:
       QLTY_APP_PRIVATE_KEY:
         required: true
@@ -22,8 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: qlty-releases
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      tag: v${{ steps.version.outputs.version }}
+      tag: v${{ inputs.version }}
     steps:
       - uses: actions/create-github-app-token@v2.2.0
         id: app-token
@@ -39,39 +35,15 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: test "$(gh api /installation/repositories --jq .total_count)" = 1
 
-      - name: Get GitHub App User ID
-        id: get-user-id
-        run: echo "user-id=$(gh api "/users/${STEPS_APP_TOKEN_OUTPUTS_APP_SLUG}[bot]" --jq .id)" >> "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          STEPS_APP_TOKEN_OUTPUTS_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-
-      - name: Git config
-        run: |
-          git config --global core.longpaths true
-          git config --global core.autocrlf false
-          git config --global user.name '${STEPS_APP_TOKEN_OUTPUTS_APP_SLUG}[bot]'
-          git config --global user.email '${STEPS_GET_USER_ID_OUTPUTS_USER_ID}+${STEPS_APP_TOKEN_OUTPUTS_APP_SLUG}[bot]@users.noreply.github.com>'
-        env:
-          STEPS_APP_TOKEN_OUTPUTS_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-          STEPS_GET_USER_ID_OUTPUTS_USER_ID: ${{ steps.get-user-id.outputs.user-id }}
-
       - name: Checkout
         uses: actions/checkout@v5.0.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install cargo-release
-        uses: jaxxstorm/action-install-gh-release@v2.1.0
-        with:
-          repo: crate-ci/cargo-release
-          tag: v0.25.17
-
       - name: Fetch local artifacts
         uses: actions/download-artifact@v4.3.0
         with:
-          run-id: ${{ inputs.workflow_run_id }}
           pattern: artifacts-*
           path: target/distrib/
           merge-multiple: true
@@ -79,42 +51,50 @@ jobs:
       - name: List artifacts
         run: find target/distrib/
 
-      - name: Retrieve version number using cargo-release
-        id: version
-        run: |
-          # Get the version number from the Cargo.toml file
-          VERSION=$(cargo metadata --format-version 1 | jq -r ".workspace_members[0]" | cut -d# -f2)
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Create release tag via GitHub API
-        id: tag
-        uses: octokit/request-action@v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+      - name: Set up Node
+        uses: actions/setup-node@v5.0.0
         with:
-          route: POST /repos/${{ github.repository }}/git/refs
-          ref: "refs/tags/v${{ steps.version.outputs.version }}"
-          sha: ${{ github.sha }}
+          node-version: 24
 
-      - name: Create GitHub Release
+      - name: Write release notes
         env:
-          PRERELEASE_FLAG: ${{ false && '--prerelease' || '' }}
-          ANNOUNCEMENT_TITLE: Release v${{ steps.version.outputs.version }}
-          ANNOUNCEMENT_BODY: Automated release created by GitHub Actions.
-          RELEASE_COMMIT: ${{ github.sha }}
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          STEPS_VERSION_OUTPUTS_VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ inputs.version }}
         run: |
-          # Write and read notes from a file to avoid quoting breaking things
-          awk "/^## v${STEPS_VERSION_OUTPUTS_VERSION} /{flag=1; next} /^## v[0-9]/{flag=0} flag" \
-            CHANGELOG.md > "$RUNNER_TEMP/notes.txt"
+          node .github/scripts/release.ts notes --version "$VERSION" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
 
-          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.txt"; then
-            echo "No CHANGELOG.md entry found for v${STEPS_VERSION_OUTPUTS_VERSION}; using default notes"
-            echo "$ANNOUNCEMENT_BODY" > "$RUNNER_TEMP/notes.txt"
+      # A re-run after a later step failed finds the tag already there. The next push won't retry the release,
+      # because its plan starts from this tag.
+      - name: Create release tag via GitHub API
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          TAGGED="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${VERSION}" --jq .object.sha 2>/dev/null || true)"
+          if [ "$TAGGED" = "$GITHUB_SHA" ]; then
+            echo "v${VERSION} already points at ${GITHUB_SHA}"
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/v${VERSION}" -f sha="$GITHUB_SHA"
           fi
 
-          gh release create "v${STEPS_VERSION_OUTPUTS_VERSION}" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" target/distrib/*
+      # A re-run of all jobs builds new archives, so a published release takes them in place of its own and matches S3
+      # and the formula. Only the highest version becomes GitHub's latest release.
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$(gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
+            gh release upload "v${VERSION}" --repo "$GITHUB_REPOSITORY" --clobber target/distrib/*
+            exit 0
+          fi
+          HIGHEST="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)"
+          LATEST=false
+          if [ "$(printf '%s\n%s\n' "$HIGHEST" "v${VERSION}" | sort -V | tail -n1)" = "v${VERSION}" ]; then
+            LATEST=true
+          fi
+          gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --latest="$LATEST" \
+            --title "Release v${VERSION}" --notes-file "$RUNNER_TEMP/notes.md" target/distrib/*
   s3-upload:
     needs: release
     runs-on: ubuntu-latest
@@ -128,7 +108,6 @@ jobs:
       - name: Fetch local artifacts
         uses: actions/download-artifact@v4.3.0
         with:
-          run-id: ${{ inputs.workflow_run_id }}
           pattern: artifacts-*
           path: target/distrib/
           merge-multiple: true
@@ -146,7 +125,6 @@ jobs:
     uses: ./.github/workflows/release_promote.yml
     with:
       version: ${{ needs.release.outputs.tag }}
-      channel: ${{ inputs.pre-release && 'pre-release' || 'latest' }}
     secrets:
       QLTY_RELEASE_AWS_ROLE_ARN: ${{ secrets.QLTY_RELEASE_AWS_ROLE_ARN }}
       QLTY_APP_PRIVATE_KEY: ${{ secrets.QLTY_APP_PRIVATE_KEY }}

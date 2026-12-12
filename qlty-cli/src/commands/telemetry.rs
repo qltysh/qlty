@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{anyhow, Result};
 use clap::Args;
-use qlty_config::version::BUILD_PROFILE;
+use qlty_config::version::{BUILD_PROFILE, QLTY_VERSION};
 use std::path::PathBuf;
 use tracing::{debug, info};
 
@@ -72,7 +72,7 @@ impl Telemetry {
             dsn.to_string(),
             sentry::ClientOptions {
                 debug: true,
-                release: sentry::release_name!(),
+                release: Some(format!("qlty@{QLTY_VERSION}").into()),
                 environment: match BUILD_PROFILE {
                     "release" => Some("production".into()),
                     _ => Some("development".into()),

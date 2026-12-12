@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## Changes
 
-### Fixed
+<!-- Add a bullet at the top for each change users can see, as CONTRIBUTING.md describes. A release publishes the bullets added since the last release, so leave released bullets as they are. The notes of every release are at https://github.com/qltysh/qlty/releases. -->
 
+- Use the Qlty Cloud config in a repository with no `.qlty/qlty.toml` when the hidden connected mode is on (#3096)
+- Add a hidden connected mode that runs `qlty check` and other commands with the project's analysis config from Qlty Cloud (#3095)
 - Download a dated Rust nightly or beta pinned under `[runtimes.enabled]`, such as `rust = "nightly-2026-11-01"`, from its date directory on static.rust-lang.org. The install failed with a 404 before (#3080)
 
 ## v0.680.0 (2026-12-09)

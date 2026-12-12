@@ -7,6 +7,8 @@ pub mod sources;
 mod toml_merge;
 mod user;
 pub mod version;
+#[cfg(test)]
+mod version_stamp;
 mod warning_tracker;
 mod workspace;
 

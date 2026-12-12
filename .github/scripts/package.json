@@ -1,0 +1,13 @@
+{
+  "name": "qlty-release-scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test release.test.ts",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.0.2"
+  }
+}

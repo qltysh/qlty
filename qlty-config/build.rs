@@ -40,8 +40,47 @@ fn git_commit_oid(directory: &str) -> String {
     }
 }
 
+#[path = "src/version_stamp.rs"]
+mod version_stamp;
+
+fn git_describe(directory: &str) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["describe", "--tags", "--match", "v[0-9]*.[0-9]*.[0-9]*"])
+        .current_dir(directory)
+        .output()
+        .ok()?;
+
+    if output.status.success() {
+        String::from_utf8(output.stdout).ok()
+    } else {
+        None
+    }
+}
+
+// The release sets QLTY_BUILD_VERSION; any other build takes its version from the nearest release tag.
+fn qlty_version(directory: &str) -> String {
+    let source = std::env::var("QLTY_BUILD_VERSION")
+        .ok()
+        .filter(|version| !version.trim().is_empty())
+        .or_else(|| git_describe(directory))
+        .unwrap_or_else(|| {
+            println!("cargo:warning=No vX.Y.Z tag is reachable and QLTY_BUILD_VERSION is unset, so this qlty reports version 0.0.0. Fetch the tags with `git fetch --tags`, or set QLTY_BUILD_VERSION.");
+            "0.0.0".to_string()
+        });
+
+    match version_stamp::version_from_describe(&source) {
+        Ok(version) => version.to_string(),
+        Err(error) => panic!("Unable to build a version from {source:?}: {error}"),
+    }
+}
+
 fn main() {
+    // Naming any trigger turns off cargo's default of rerunning when a file in the package changes, so name it too
+    println!("cargo:rerun-if-changed=.");
+    println!("cargo:rerun-if-env-changed=QLTY_BUILD_VERSION");
+
     println!("cargo:rustc-env=GIT_COMMIT_QLTY={}", git_commit_oid("."));
+    println!("cargo:rustc-env=QLTY_VERSION={}", qlty_version("."));
 
     println!(
         "cargo:rustc-env=BUILD_PROFILE={}",

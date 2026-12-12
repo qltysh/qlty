@@ -17,6 +17,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
 - [I Have a Question](#i-have-a-question)
 - [I Want To Contribute](#i-want-to-contribute)
 - [Signed Commits](#signed-commits)
+- [Changelog and Releases](#changelog-and-releases)
 - [CLI Test Fixtures](#cli-test-fixtures)
 - [Reporting Bugs](#reporting-bugs)
 - [Suggesting Enhancements](#suggesting-enhancements)
@@ -57,6 +58,18 @@ The community will be able to reply right away, and the Qlty team aims to reply 
 Every branch in this repository requires signed commits. GitHub rejects a push to `qltysh/qlty` that contains a commit without a [verified signature](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification). To set up signing, follow GitHub's guide to [signing commits](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits).
 
 Pull requests from forks don't need signed commits. We squash-merge pull requests, and GitHub signs the squashed commit.
+
+### Changelog and Releases
+
+A pull request that changes what users see in the CLI adds one bullet at the top of `## Changes` in `CHANGELOG.md`. That includes new features, fixes, changed output, and a dependency update that fixes a security vulnerability in the CLI. Changes to tests, docs, CI or the release pipeline don't get a bullet.
+
+- Write one sentence that starts with a verb, such as Add, Fix or Show, and says what changed for users.
+- Name the command, flag, `qlty.toml` key or plugin in backticks.
+- For a fix, say what works now. Add the old symptom only if users would recognize its error message.
+- End with the pull request number and no period: `(#3080)`. Thank a contributor from outside the Qlty team after it: `(#2750) — thanks @cussiol!`
+- Leave out why the change was made, internal names, and lists of everything it touched.
+
+To release, a maintainer adds the `release` label to a pull request before merging it. The merge publishes the next minor version, with the bullets added since the last release as its notes, and moves `latest` to it once the install, attestation and Homebrew checks pass. A change merged without the label goes out with the next labeled merge. To roll back, cancel any Build run that's still releasing, then run the Promote a Release workflow with the previous version. `latest` stays there until the next labeled merge.
 
 ### CLI Test Fixtures
 

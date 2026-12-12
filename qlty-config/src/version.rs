@@ -1,6 +1,6 @@
 use lazy_static::lazy_static;
 
-pub const QLTY_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const QLTY_VERSION: &str = env!("QLTY_VERSION");
 pub const GIT_COMMIT_QLTY: &str = env!("GIT_COMMIT_QLTY");
 pub const BUILD_PROFILE: &str = env!("BUILD_PROFILE");
 pub const BUILD_DATE: &str = env!("BUILD_DATE");

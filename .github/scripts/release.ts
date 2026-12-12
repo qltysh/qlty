@@ -1,0 +1,306 @@
+// Decide, number and describe a Qlty CLI release.
+//
+// plan       Print the version to release for a push to main, or nothing.
+// notes      Print the release notes for a version.
+// changelog  Print CHANGELOG.md with a heading for every release.
+// check      Fail unless CHANGELOG.md starts with the changes section.
+
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import {
+  ChangelogError,
+  type History,
+  changelog,
+  check,
+  compareVersions,
+  notes,
+  parseVersion,
+  tagVersion,
+} from "./changelog.ts";
+
+const RELEASE_LABEL = "release";
+const PULL_REQUEST_ATTEMPTS = 5;
+const PULL_REQUEST_RETRY_MS = 5000;
+
+interface PullRequest {
+  number: number;
+  merge_commit_sha?: string | null;
+  merged_at?: string | null;
+}
+
+export interface IssueEvent {
+  event?: string;
+  label?: { name?: string } | null;
+  created_at?: string;
+}
+
+type Api = (path: string, paginate: boolean) => unknown;
+type Sleep = (ms: number) => Promise<unknown>;
+
+export class Git implements History {
+  readonly cwd: string | undefined;
+
+  constructor(cwd?: string) {
+    this.cwd = cwd;
+  }
+
+  run(
+    args: string[],
+    { check = true } = {},
+  ): { status: number | null; stdout: string } {
+    const result = spawnSync("git", args, {
+      cwd: this.cwd,
+      encoding: "utf8",
+      env: { ...process.env, TZ: "UTC" },
+    });
+    if (check && result.status !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
+    }
+    return result;
+  }
+
+  /** Every vX.Y.Z tag, or every one at a commit, highest version first. */
+  releaseTags(at?: string): string[] {
+    const pointsAt = at ? ["--points-at", at] : [];
+    return this.run(["tag", "--list", ...pointsAt, "v*"])
+      .stdout.split(/\s+/)
+      .filter(
+        (tag) => tag.startsWith("v") && parseVersion(tag.slice(1)) !== null,
+      )
+      .sort((a, b) => compareVersions(tagVersion(b), tagVersion(a)));
+  }
+
+  firstParentCommits(since: string, until: string): string[] {
+    return this.run(["rev-list", "--first-parent", `${since}..${until}`])
+      .stdout.split(/\s+/)
+      .filter(Boolean);
+  }
+
+  changelogAt(ref: string): string {
+    const result = this.run(["show", `${ref}:CHANGELOG.md`], { check: false });
+    return result.status === 0 ? result.stdout : "";
+  }
+
+  commitDate(ref: string): string {
+    return this.run([
+      "log",
+      "-1",
+      "--format=%cd",
+      "--date=format-local:%Y-%m-%d",
+      ref,
+    ]).stdout.trim();
+  }
+}
+
+/** Pull requests and their label events, through the gh CLI. */
+export class GitHub {
+  readonly repository: string;
+  readonly #api: Api;
+  readonly #sleep: Sleep;
+
+  constructor({
+    repository,
+    api,
+    sleep,
+  }: {
+    repository: string;
+    api: Api;
+    sleep: Sleep;
+  }) {
+    this.repository = repository;
+    this.#api = api;
+    this.#sleep = sleep;
+  }
+
+  static create(repository: string): GitHub {
+    return new GitHub({ repository, api: ghApi, sleep: delay });
+  }
+
+  /** responses maps an API path to the bodies gh prints for it, one per call, repeating the last. */
+  static createNull(responses: Record<string, unknown[]> = {}): GitHub {
+    const remaining = new Map(
+      Object.entries(responses).map(([path, bodies]) => [path, [...bodies]]),
+    );
+    const api: Api = (path) => {
+      const bodies = remaining.get(path) ?? [[]];
+      return bodies.length > 1 ? bodies.shift() : bodies[0];
+    };
+    return new GitHub({ repository: "owner/repo", api, sleep: async () => {} });
+  }
+
+  /** The pull request whose merge made sha. GitHub can take a few seconds to link a new merge to it. */
+  async mergedPullRequest(
+    sha: string,
+    attempts = 1,
+  ): Promise<PullRequest | null> {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) {
+        await this.#sleep(PULL_REQUEST_RETRY_MS);
+      }
+      const pulls = this.#api(
+        `repos/${this.repository}/commits/${sha}/pulls`,
+        false,
+      ) as PullRequest[];
+      const pull = pulls.find(
+        (pull) => pull.merge_commit_sha === sha && pull.merged_at,
+      );
+      if (pull) {
+        return pull;
+      }
+    }
+    return null;
+  }
+
+  issueEvents(number: number): IssueEvent[] {
+    const pages = this.#api(
+      `repos/${this.repository}/issues/${number}/events`,
+      true,
+    ) as IssueEvent[][];
+    return pages.flat();
+  }
+}
+
+function ghApi(path: string, paginate: boolean): unknown {
+  const args = ["api", path, ...(paginate ? ["--paginate", "--slurp"] : [])];
+  return JSON.parse(
+    execFileSync("gh", args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+    }),
+  );
+}
+
+export function nextVersion(git: Git): string {
+  const [highest] = git.releaseTags();
+  if (highest === undefined) {
+    throw new Error("No vX.Y.Z tag to release after");
+  }
+  const [major, minor] = tagVersion(highest);
+  return `${major}.${minor + 1}.0`;
+}
+
+function createdAt(event: IssueEvent): string {
+  return event.created_at ?? "";
+}
+
+function byCreatedAt(a: IssueEvent, b: IssueEvent): number {
+  return createdAt(a) < createdAt(b) ? -1 : createdAt(a) > createdAt(b) ? 1 : 0;
+}
+
+/** Whether the label was on the pull request when it merged. */
+export function labeledAtMerge(
+  events: IssueEvent[],
+  mergedAt: string,
+  label = RELEASE_LABEL,
+): boolean {
+  let labeled = false;
+  for (const event of [...events].sort(byCreatedAt)) {
+    if (
+      (event.event === "labeled" || event.event === "unlabeled") &&
+      event.label?.name === label &&
+      createdAt(event) <= mergedAt
+    ) {
+      labeled = event.event === "labeled";
+    }
+  }
+  return labeled;
+}
+
+/**
+ * The version to release at sha, or null.
+ *
+ * Any pull request merged since the last release that had the release label when it merged starts a release, not
+ * only the one at sha, so a newer push picks up a labeled merge whose run it replaced in the queue. When a release's
+ * tag is already at sha, a run that tagged it is running again, so it finishes that release.
+ */
+export async function plan(
+  git: Git,
+  github: GitHub,
+  sha: string,
+  log: (message: string) => void = console.error,
+): Promise<string | null> {
+  const [tagged] = git.releaseTags(sha);
+  if (tagged !== undefined) {
+    log(`${tagged} is at ${sha}, so this run finishes that release`);
+    return tagged.slice(1);
+  }
+
+  const [lastTag] = git.releaseTags();
+  const commits = git.firstParentCommits(lastTag, sha);
+  for (const commit of commits) {
+    const attempts = commit === commits[0] ? PULL_REQUEST_ATTEMPTS : 1;
+    const pull = await github.mergedPullRequest(commit, attempts);
+    if (
+      pull?.merged_at &&
+      labeledAtMerge(github.issueEvents(pull.number), pull.merged_at)
+    ) {
+      const version = nextVersion(git);
+      log(
+        `#${pull.number} merged with the ${RELEASE_LABEL} label after ${lastTag}: v${version}`,
+      );
+      return version;
+    }
+  }
+
+  log(`No pull request merged since ${lastTag} had the ${RELEASE_LABEL} label`);
+  return null;
+}
+
+class UsageError extends Error {}
+
+function required(value: string | undefined, name: string): string {
+  if (value === undefined) {
+    throw new UsageError(`${name} is required`);
+  }
+  return value;
+}
+
+async function main(argv: string[]): Promise<void> {
+  const [command, ...rest] = argv;
+  const { values } = parseArgs({
+    args: rest,
+    options: { sha: { type: "string" }, version: { type: "string" } },
+  });
+  const git = new Git();
+
+  switch (command) {
+    case "plan": {
+      const github = GitHub.create(
+        required(process.env.GITHUB_REPOSITORY, "GITHUB_REPOSITORY"),
+      );
+      console.log(
+        (await plan(git, github, required(values.sha, "--sha"))) ?? "",
+      );
+      break;
+    }
+    case "notes":
+      console.log(notes(git, required(values.version, "--version")));
+      break;
+    case "changelog":
+      process.stdout.write(
+        changelog(git, required(values.version, "--version")),
+      );
+      break;
+    case "check":
+      check(readFileSync("CHANGELOG.md", "utf8"));
+      break;
+    default:
+      throw new UsageError(
+        "Usage: release.ts plan --sha SHA | notes --version X.Y.Z | changelog --version X.Y.Z | check",
+      );
+  }
+}
+
+if (import.meta.main) {
+  try {
+    await main(process.argv.slice(2));
+  } catch (error) {
+    if (!(error instanceof ChangelogError || error instanceof UsageError)) {
+      throw error;
+    }
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
