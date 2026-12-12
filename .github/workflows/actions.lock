@@ -54,7 +54,6 @@ workflows:
         - 'actions/create-github-app-token@v2.2.0'
         - 'actions/download-artifact@v4.3.0'
         - 'aws-actions/configure-aws-credentials@v5.0.0'
-        - 'octokit/request-action@v3.0.0'
     '.github/workflows/release_installer.yml':
         - 'actions/attest-build-provenance@v3.0.0'
         - 'actions/checkout@v5.0.0'
@@ -165,11 +164,6 @@ dependencies:
         commit: 'sha1-c262868c096d909fc278daa87ed9772967331ea3'
         owner_id: 1503512
         repo_id: 202511568
-    'octokit/request-action@v3.0.0':
-        ref: 'v3.0.0'
-        commit: 'sha1-b91aabaa861c777dcdb14e2387e30eddf04619ae'
-        owner_id: 3430433
-        repo_id: 213507602
     'peter-evans/create-pull-request@v7.0.8':
         ref: 'v7.0.8'
         commit: 'sha1-271a8d0340265f705b14b6d32b9829c1cb33d45e'

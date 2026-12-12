@@ -58,15 +58,19 @@ jobs:
           python3 .github/scripts/release.py notes --version "$VERSION" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
 
+      # A re-run after a later step failed finds the tag already there. The next push won't retry the release,
+      # because its plan starts from this tag.
       - name: Create release tag via GitHub API
-        id: tag
-        uses: octokit/request-action@v3.0.0
         env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-        with:
-          route: POST /repos/${{ github.repository }}/git/refs
-          ref: "refs/tags/v${{ inputs.version }}"
-          sha: ${{ github.sha }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          TAGGED="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${VERSION}" --jq .object.sha 2>/dev/null || true)"
+          if [ "$TAGGED" = "$GITHUB_SHA" ]; then
+            echo "v${VERSION} already points at ${GITHUB_SHA}"
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/v${VERSION}" -f sha="$GITHUB_SHA"
+          fi
 
       - name: Create GitHub Release
         env:
