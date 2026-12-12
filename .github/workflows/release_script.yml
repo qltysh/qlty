@@ -4,6 +4,7 @@ on:
     paths:
       - .github/scripts/**
       - .github/workflows/release_script.yml
+      - CHANGELOG.md
 permissions:
   contents: read
 jobs:
@@ -20,3 +21,6 @@ jobs:
       - name: Run tests
         working-directory: .github/scripts
         run: python3 -m unittest -v test_release
+
+      - name: Check that a release can read CHANGELOG.md
+        run: python3 .github/scripts/release.py check

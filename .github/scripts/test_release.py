@@ -4,7 +4,8 @@ import subprocess
 import tempfile
 import unittest
 
-from release import GitHub, Git, changelog, changes, labeled_at_merge, next_version, notes, plan
+from changelog import ChangelogError, changelog, changes, check, notes
+from release import GitHub, Git, labeled_at_merge, next_version, plan
 
 OLD_RELEASES = """## v0.680.0 (2026-12-09)
 
@@ -14,8 +15,11 @@ OLD_RELEASES = """## v0.680.0 (2026-12-09)
 """
 
 
+CHANGES = "## Changes"
+
+
 def changelog_text(*bullets):
-    return "\n".join(["# Changelog", "", "## Changes", "", *bullets, "", OLD_RELEASES])
+    return "\n".join(["# Changelog", "", CHANGES, "", *bullets, "", OLD_RELEASES])
 
 
 class Repository:
@@ -77,6 +81,31 @@ class ChangesTest(unittest.TestCase):
         self.assertIsNone(changes("# Changelog\n\n" + OLD_RELEASES))
 
 
+class CheckTest(unittest.TestCase):
+    def test_changes_first(self):
+        self.assertIsNone(check(changelog_text("- Fix (#2)")))
+
+    def test_notice_before_the_releases(self):
+        self.assertIsNone(check(changelog_text("- Fix (#2)", "", "## Notice: Plugins reinstall once", "", "Text")))
+
+    def test_trailing_whitespace(self):
+        self.assertIsNone(check(changelog_text("- Fix (#2)").replace(CHANGES, CHANGES + "  ")))
+
+    def test_another_section_before_the_releases(self):
+        text = changelog_text("- Fix (#2)", "", "## Unreleased", "", "- Add (#3)")
+        with self.assertRaisesRegex(ChangelogError, "'## Unreleased' comes before the releases"):
+            check(text)
+
+    def test_another_section_first(self):
+        text = changelog_text("- Fix (#2)").replace(CHANGES, "## Unreleased\n\n- Add (#3)\n\n" + CHANGES)
+        with self.assertRaisesRegex(ChangelogError, "must start with a '## Changes' section, but starts with '## Unreleased'"):
+            check(text)
+
+    def test_no_changes_section(self):
+        with self.assertRaisesRegex(ChangelogError, "but starts with '## v0.680.0"):
+            check("# Changelog\n\n" + OLD_RELEASES)
+
+
 class LabeledAtMergeTest(unittest.TestCase):
     def test_labeled_before_merge(self):
         events = [{"event": "labeled", "label": {"name": "release"}, "created_at": "2026-12-10T10:00:00Z"}]
@@ -115,7 +144,8 @@ class NextVersionTest(RepositoryTestCase):
 
 class PlanTest(RepositoryTestCase):
     MERGED_AT = "2026-12-10T11:00:00Z"
-    LABELED = [{"event": "labeled", "label": {"name": "release"}, "created_at": "2026-12-10T10:00:00Z"}]
+    LABELED = {"event": "labeled", "label": {"name": "release"}, "created_at": "2026-12-10T10:00:00Z"}
+    OTHER_LABEL = {"event": "labeled", "label": {"name": "bug"}, "created_at": "2026-12-10T10:00:00Z"}
 
     def setUp(self):
         super().setUp()
@@ -123,31 +153,80 @@ class PlanTest(RepositoryTestCase):
         self.labeled = self.repository.commit(changelog_text("- Fix (#2)"))
         self.unlabeled = self.repository.commit(changelog_text("- Fix (#2)", "- Add (#3)"))
 
-    def plan(self, pulls, events):
-        return plan(self.git, GitHub.create_null(pulls=pulls, events=events), self.unlabeled, log=io.StringIO())
+    def pull_request(self, number, sha):
+        return {"number": number, "merge_commit_sha": sha, "merged_at": self.MERGED_AT}
+
+    def pulls(self, sha, *bodies):
+        return {f"repos/owner/repo/commits/{sha}/pulls": list(bodies)}
+
+    def events(self, number, *pages):
+        return {f"repos/owner/repo/issues/{number}/events": [list(pages)]}
+
+    def plan(self, responses):
+        return plan(self.git, GitHub.create_null(responses=responses), self.unlabeled, log=io.StringIO())
 
     def test_releases_when_the_head_was_labeled(self):
-        pulls = {self.unlabeled: {"number": 3, "merged_at": self.MERGED_AT}}
-        self.assertEqual(self.plan(pulls, {3: self.LABELED}), "0.681.0")
+        responses = {
+            **self.pulls(self.unlabeled, [self.pull_request(3, self.unlabeled)]),
+            **self.events(3, [self.LABELED]),
+        }
+        self.assertEqual(self.plan(responses), "0.681.0")
 
     def test_releases_when_an_earlier_merge_was_labeled(self):
-        pulls = {
-            self.labeled: {"number": 2, "merged_at": self.MERGED_AT},
-            self.unlabeled: {"number": 3, "merged_at": self.MERGED_AT},
+        responses = {
+            **self.pulls(self.labeled, [self.pull_request(2, self.labeled)]),
+            **self.pulls(self.unlabeled, [self.pull_request(3, self.unlabeled)]),
+            **self.events(2, [self.LABELED]),
         }
-        self.assertEqual(self.plan(pulls, {2: self.LABELED}), "0.681.0")
+        self.assertEqual(self.plan(responses), "0.681.0")
+
+    def test_reads_every_page_of_label_events(self):
+        responses = {
+            **self.pulls(self.unlabeled, [self.pull_request(3, self.unlabeled)]),
+            **self.events(3, [self.OTHER_LABEL], [self.LABELED]),
+        }
+        self.assertEqual(self.plan(responses), "0.681.0")
+
+    def test_waits_for_github_to_link_the_head_to_its_pull_request(self):
+        responses = {
+            **self.pulls(self.unlabeled, [], [], [self.pull_request(3, self.unlabeled)]),
+            **self.events(3, [self.LABELED]),
+        }
+        self.assertEqual(self.plan(responses), "0.681.0")
+
+    def test_skips_a_pull_request_that_did_not_merge_the_commit(self):
+        responses = {
+            **self.pulls(self.unlabeled, [self.pull_request(3, self.labeled)]),
+            **self.events(3, [self.LABELED]),
+        }
+        self.assertIsNone(self.plan(responses))
 
     def test_skips_when_nothing_was_labeled(self):
-        pulls = {self.unlabeled: {"number": 3, "merged_at": self.MERGED_AT}}
-        self.assertIsNone(self.plan(pulls, {}))
+        responses = {
+            **self.pulls(self.unlabeled, [self.pull_request(3, self.unlabeled)]),
+            **self.events(3, [self.OTHER_LABEL]),
+        }
+        self.assertIsNone(self.plan(responses))
 
     def test_skips_commits_without_a_pull_request(self):
-        self.assertIsNone(self.plan({}, {}))
+        self.assertIsNone(self.plan({}))
 
     def test_skips_merges_before_the_last_tag(self):
+        self.git.run("tag", "v0.681.0", self.labeled)
+        responses = {
+            **self.pulls(self.labeled, [self.pull_request(2, self.labeled)]),
+            **self.events(2, [self.LABELED]),
+        }
+        self.assertIsNone(self.plan(responses))
+
+    def test_finishes_the_release_already_tagged_at_the_commit(self):
         self.git.run("tag", "v0.681.0", self.unlabeled)
-        pulls = {self.labeled: {"number": 2, "merged_at": self.MERGED_AT}}
-        self.assertIsNone(self.plan(pulls, {2: self.LABELED}))
+        self.assertEqual(self.plan({}), "0.681.0")
+
+    def test_finishes_an_older_release_tagged_at_the_commit(self):
+        self.git.run("tag", "v0.681.0", self.unlabeled)
+        self.repository.commit(changelog_text("- Fix (#2)", "- Add (#3)", "- Add (#4)"), tag="v0.682.0")
+        self.assertEqual(self.plan({}), "0.681.0")
 
 
 class NotesTest(RepositoryTestCase):
@@ -171,13 +250,19 @@ class NotesTest(RepositoryTestCase):
         self.repository.commit(changelog_text("- Add (#3)", "- Fix (#2)"), tag="v0.682.0")
         self.assertEqual(notes(self.git, "0.682.0"), "- Add (#3)")
 
+    def test_no_changes_section(self):
+        self.repository.commit(changelog_text("- Fix (#2)"), tag="v0.681.0")
+        self.repository.commit("# Changelog\n\n## Unreleased\n\n- Add (#3)\n\n" + OLD_RELEASES)
+        with self.assertRaises(ChangelogError):
+            notes(self.git, "0.682.0")
+
 
 class ChangelogTest(RepositoryTestCase):
     def test_headings_for_each_release(self):
         self.repository.commit("# Changelog\n\n" + OLD_RELEASES, tag="v0.680.0")
         self.repository.commit(changelog_text("- Fix (#2)"), date="2026-12-11T12:00:00Z", tag="v0.681.0")
         self.repository.commit(changelog_text("- Fix (#2)"), date="2026-12-12T12:00:00Z", tag="v0.682.0")
-        self.repository.commit(changelog_text("- Add (#3)", "- Fix (#2)"))
+        self.repository.commit(changelog_text("- Add (#3)", "- Fix (#2)"), date="2026-12-14T12:00:00Z")
 
         expected = "\n".join(
             [
@@ -198,7 +283,20 @@ class ChangelogTest(RepositoryTestCase):
                 OLD_RELEASES,
             ]
         )
-        self.assertEqual(changelog(self.git, "0.683.0", "2026-12-14"), expected)
+        self.assertEqual(changelog(self.git, "0.683.0"), expected)
+
+    def test_dates_in_utc(self):
+        self.repository.commit("# Changelog\n\n" + OLD_RELEASES, tag="v0.680.0")
+        self.repository.commit(changelog_text("- Fix (#2)"), date="2026-12-11T17:30:00-08:00", tag="v0.681.0")
+        self.repository.commit(changelog_text("- Add (#3)", "- Fix (#2)"), date="2026-12-14T17:30:00-08:00")
+        rendered = changelog(self.git, "0.682.0")
+        self.assertIn("## v0.682.0 (2026-12-15)", rendered)
+        self.assertIn("## v0.681.0 (2026-12-12)", rendered)
+
+    def test_heading_with_trailing_whitespace(self):
+        self.repository.commit("# Changelog\n\n" + OLD_RELEASES, tag="v0.680.0")
+        self.repository.commit(changelog_text("- Fix (#2)").replace(CHANGES, CHANGES + " "), date="2026-12-11T12:00:00Z")
+        self.assertIn("## v0.681.0 (2026-12-11)\n\n- Fix (#2)\n", changelog(self.git, "0.681.0"))
 
 
 if __name__ == "__main__":

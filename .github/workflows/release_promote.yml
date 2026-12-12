@@ -42,20 +42,6 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      # A release run started again after a newer release must not move latest back. Running this workflow by hand
-      # is how to roll back, so it may.
-      - name: Refuse to move latest to an older version
-        if: github.event_name != 'workflow_dispatch'
-        env:
-          RESOLVED_VERSION: ${{ steps.resolve.outputs.version }}
-        run: |
-          NEW="v${RESOLVED_VERSION#v}"
-          CURRENT="$(curl -fsSL https://qlty-releases.s3.amazonaws.com/qlty/latest/dist-manifest.json | jq -er .announcement_tag)"
-          if [ "$(printf '%s\n%s\n' "$CURRENT" "$NEW" | sort -V | tail -n1)" != "$NEW" ]; then
-            echo "::error::latest is ${CURRENT}, newer than ${NEW}"
-            exit 1
-          fi
   test:
     name: ${{ matrix.runner }}
     needs: resolve
@@ -105,7 +91,24 @@ jobs:
       id-token: write
     needs: [resolve, test, verify, homebrew-test]
     runs-on: ubuntu-latest
+    # A rollback run by hand and a release's promote never copy into latest/ at the same time
+    concurrency:
+      group: promote-latest
+      cancel-in-progress: false
     steps:
+      # A release run started again after a newer release must not move latest back, and re-running its failed jobs
+      # skips the resolve job, so the check is here. Running this workflow by hand is how to roll back, so it may.
+      - name: Refuse to move latest to an older version
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          RESOLVED_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          NEW="v${RESOLVED_VERSION#v}"
+          CURRENT="$(curl -fsSL https://qlty-releases.s3.amazonaws.com/qlty/latest/dist-manifest.json | jq -er .announcement_tag)"
+          if [ "$(printf '%s\n%s\n' "$CURRENT" "$NEW" | sort -V | tail -n1)" != "$NEW" ]; then
+            echo "::error::latest is ${CURRENT}, newer than ${NEW}"
+            exit 1
+          fi
       - name: Setup AWS CLI
         uses: aws-actions/configure-aws-credentials@v5.0.0
         with:
@@ -176,6 +179,19 @@ jobs:
           repository: ${{ github.repository_owner }}/homebrew-tap
           token: ${{ steps.app-token.outputs.token }}
           path: homebrew-tap
+
+      - name: Refuse to move the formula to an older version
+        if: github.event_name != 'workflow_dispatch'
+        working-directory: homebrew-tap
+        env:
+          RESOLVED_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          NEW="${RESOLVED_VERSION#v}"
+          CURRENT="$(grep -m1 -E '^[[:space:]]*version "' Formula/qlty.rb | cut -d'"' -f2)"
+          if [ "$(printf '%s\n%s\n' "$CURRENT" "$NEW" | sort -V | tail -n1)" != "$NEW" ]; then
+            echo "::error::The tap's formula is at ${CURRENT}, newer than ${NEW}"
+            exit 1
+          fi
 
       - name: Publish formula
         working-directory: homebrew-tap

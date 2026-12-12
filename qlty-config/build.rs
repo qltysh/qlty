@@ -63,7 +63,10 @@ fn qlty_version(directory: &str) -> String {
         .ok()
         .filter(|version| !version.trim().is_empty())
         .or_else(|| git_describe(directory))
-        .unwrap_or_else(|| "0.0.0".to_string());
+        .unwrap_or_else(|| {
+            println!("cargo:warning=No vX.Y.Z tag is reachable and QLTY_BUILD_VERSION is unset, so this qlty reports version 0.0.0. Fetch the tags with `git fetch --tags`, or set QLTY_BUILD_VERSION.");
+            "0.0.0".to_string()
+        });
 
     match version_stamp::version_from_describe(&source) {
         Ok(version) => version.to_string(),

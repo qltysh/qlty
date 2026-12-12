@@ -15,6 +15,8 @@ COPY rust-toolchain.toml .
 RUN cargo chef cook --release
 COPY . .
 ARG QLTY_BUILD_VERSION
+# The build context leaves out .git, so the version has to come in as a build argument
+RUN test -n "$QLTY_BUILD_VERSION" || { echo "Pass --build-arg QLTY_BUILD_VERSION=<version>, as the usage below shows" >&2; exit 1; }
 # The line compiles the application, and will re-run every code change
 RUN cargo build --release --bin qlty
 RUN mv ./target/release/qlty ./qlty
@@ -27,4 +29,5 @@ ENTRYPOINT ["/usr/local/bin/qlty"]
 
 # Example usage:
 #
+# docker build --build-arg QLTY_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*')" -t qltysh/qlty .
 # docker run --rm -it -v "$(pwd):/app" qltysh/qlty metrics --all

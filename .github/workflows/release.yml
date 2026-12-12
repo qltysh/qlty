@@ -72,11 +72,24 @@ jobs:
             gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/v${VERSION}" -f sha="$GITHUB_SHA"
           fi
 
+      # A re-run of all jobs builds new archives, so a published release takes them in place of its own and matches S3
+      # and the formula. Only the highest version becomes GitHub's latest release.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           VERSION: ${{ inputs.version }}
-        run: gh release create "v${VERSION}" --title "Release v${VERSION}" --notes-file "$RUNNER_TEMP/notes.md" target/distrib/*
+        run: |
+          if [ "$(gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
+            gh release upload "v${VERSION}" --repo "$GITHUB_REPOSITORY" --clobber target/distrib/*
+            exit 0
+          fi
+          HIGHEST="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)"
+          LATEST=false
+          if [ "$(printf '%s\n%s\n' "$HIGHEST" "v${VERSION}" | sort -V | tail -n1)" = "v${VERSION}" ]; then
+            LATEST=true
+          fi
+          gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --latest="$LATEST" \
+            --title "Release v${VERSION}" --notes-file "$RUNNER_TEMP/notes.md" target/distrib/*
   s3-upload:
     needs: release
     runs-on: ubuntu-latest

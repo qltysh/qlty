@@ -5,6 +5,8 @@ use clap::{Args, Subcommand};
 use console::style;
 use qlty_config::sources::SourceUpgrade;
 use qlty_config::version::{qlty_semver, QLTY_VERSION};
+use semver::Version;
+use std::cmp::Ordering;
 use std::time::Instant;
 
 #[derive(Args, Debug)]
@@ -86,17 +88,6 @@ impl Upgrade {
     }
 
     fn print_version_status(&self, release: &QltyRelease, version_flag: &Option<String>) {
-        if release.version == QLTY_VERSION {
-            println!(
-                "{} You're already on the latest version of qlty (which is v{})",
-                style("Congrats!").green().bold(),
-                release.version
-            );
-
-            std::process::exit(0);
-        }
-
-        let current_version = qlty_semver();
         let target_version = match release.semver() {
             Ok(v) => v,
             Err(_) => {
@@ -109,7 +100,19 @@ impl Upgrade {
             }
         };
 
-        if target_version < current_version {
+        let ordering = compare_with_build(&target_version, &qlty_semver());
+
+        if ordering == Ordering::Equal {
+            println!(
+                "{} You're already on the latest version of qlty (which is v{})",
+                style("Congrats!").green().bold(),
+                release.version
+            );
+
+            std::process::exit(0);
+        }
+
+        if ordering == Ordering::Less {
             let is_auto_downgrade = version_flag.is_none();
 
             if is_auto_downgrade {
@@ -161,5 +164,36 @@ impl Upgrade {
             style("https://qlty.sh/discord".to_string()).cyan().bold()
         );
         println!();
+    }
+}
+
+// A build past a release tag, such as 0.680.0+4.gd47a378e, counts as that release
+fn compare_with_build(release: &Version, build: &Version) -> Ordering {
+    release.cmp_precedence(build)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn build_past_the_release_is_on_it() {
+        let release = Version::parse("0.680.0").unwrap();
+        let build = Version::parse("0.680.0+4.gd47a378e").unwrap();
+        assert_eq!(compare_with_build(&release, &build), Ordering::Equal);
+    }
+
+    #[test]
+    fn newer_release() {
+        let release = Version::parse("0.681.0").unwrap();
+        let build = Version::parse("0.680.0+4.gd47a378e").unwrap();
+        assert_eq!(compare_with_build(&release, &build), Ordering::Greater);
+    }
+
+    #[test]
+    fn older_release() {
+        let release = Version::parse("0.679.0").unwrap();
+        let build = Version::parse("0.680.0+4.gd47a378e").unwrap();
+        assert_eq!(compare_with_build(&release, &build), Ordering::Less);
     }
 }

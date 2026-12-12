@@ -18,9 +18,10 @@ on:
 permissions:
   contents: read
 # Pushes to main run one at a time, so a release picks its version after the release before it is tagged. A new push
-# replaces one still waiting, and the plan job of the newer run picks up a labeled merge from the replaced one.
+# replaces one still waiting, and the plan job of the newer run picks up a labeled merge from the replaced one. A re-run
+# gets a group of its own, so it neither replaces a waiting push nor is replaced by one.
 concurrency:
-  group: ${{ github.event_name == 'push' && format('{0}-main', github.workflow) || format('{0}-{1}', github.workflow, github.run_id) }}
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('{0}-main', github.workflow) || format('{0}-{1}', github.workflow, github.run_id) }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -55,8 +56,7 @@ jobs:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           mkdir -p "$RUNNER_TEMP/changelog"
-          python3 .github/scripts/release.py changelog --version "$VERSION" --date "$(date -u +%Y-%m-%d)" \
-            > "$RUNNER_TEMP/changelog/CHANGELOG.md"
+          python3 .github/scripts/release.py changelog --version "$VERSION" > "$RUNNER_TEMP/changelog/CHANGELOG.md"
 
       - name: Upload the changelog
         if: steps.plan.outputs.version != ''
@@ -64,6 +64,7 @@ jobs:
         with:
           name: changelog
           if-no-files-found: error
+          overwrite: true
           path: ${{ runner.temp }}/changelog/CHANGELOG.md
 
   compile:
@@ -196,6 +197,7 @@ jobs:
         with:
           name: artifacts-${{ env.BINARY_NAME }}-${{ matrix.target }}
           if-no-files-found: error
+          overwrite: true
           path: |
             ${{ env.BINARY_NAME }}-${{ matrix.target }}.${{ matrix.archive_format }}
             ${{ env.BINARY_NAME }}-${{ matrix.target }}.${{ matrix.archive_format }}.sha256
@@ -240,6 +242,7 @@ jobs:
         with:
           name: artifacts-homebrew
           if-no-files-found: error
+          overwrite: true
           path: qlty.rb
       - name: Create dist-manifest.json
         run: echo "{\"announcement_tag\":\"v${RELEASE_VERSION}\"}" > dist-manifest.json
@@ -250,6 +253,7 @@ jobs:
         with:
           name: artifacts-manifest
           if-no-files-found: error
+          overwrite: true
           path: dist-manifest.json
 
   release:

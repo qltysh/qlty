@@ -4,9 +4,7 @@
 plan       Print the version to release for a push to main, or nothing.
 notes      Print the release notes for a version.
 changelog  Print CHANGELOG.md with a heading for every release.
-
-Each pull request that changes CLI behavior adds a bullet under `## Changes` in CHANGELOG.md, and nothing removes
-them, so the entries of a release are the bullets that section gained since the tag before it.
+check      Fail unless CHANGELOG.md starts with the changes section.
 """
 
 import argparse
@@ -14,10 +12,13 @@ import json
 import os
 import subprocess
 import sys
+import time
+
+from changelog import ChangelogError, changelog, check, notes, parse_version
 
 RELEASE_LABEL = "release"
-CHANGES_HEADING = "## Changes"
-NO_CHANGES = "No user-facing changes"
+PULL_REQUEST_ATTEMPTS = 5
+PULL_REQUEST_RETRY_SECONDS = 5
 
 
 class Git:
@@ -26,15 +27,16 @@ class Git:
 
     def run(self, *args, check=True):
         result = subprocess.run(
-            ["git", *args], cwd=self.cwd, capture_output=True, text=True
+            ["git", *args], cwd=self.cwd, capture_output=True, text=True, env={**os.environ, "TZ": "UTC"}
         )
         if check and result.returncode != 0:
             raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
         return result
 
-    def release_tags(self):
-        """Every vX.Y.Z tag, highest version first."""
-        tags = self.run("tag", "--list", "v*").stdout.split()
+    def release_tags(self, at=None):
+        """Every vX.Y.Z tag, or every one at a commit, highest version first."""
+        points_at = ["--points-at", at] if at else []
+        tags = self.run("tag", "--list", *points_at, "v*").stdout.split()
         versions = sorted((parse_version(tag[1:]), tag) for tag in tags if parse_version(tag[1:]))
         return [tag for _version, tag in reversed(versions)]
 
@@ -46,56 +48,55 @@ class Git:
         return result.stdout if result.returncode == 0 else ""
 
     def commit_date(self, ref):
-        return self.run("log", "-1", "--format=%cs", ref).stdout.strip()
+        return self.run("log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%d", ref).stdout.strip()
 
 
 class GitHub:
     """Pull requests and their label events, through the gh CLI."""
 
-    def __init__(self, repository, pulls=None, events=None):
+    def __init__(self, repository, api, sleep):
         self.repository = repository
-        self._pulls = pulls
-        self._events = events
+        self._api = api
+        self._sleep = sleep
 
     @classmethod
     def create(cls, repository):
-        return cls(repository)
+        return cls(repository, api=_gh_api, sleep=time.sleep)
 
     @classmethod
-    def create_null(cls, pulls=None, events=None):
-        return cls("owner/repo", pulls=pulls or {}, events=events or {})
+    def create_null(cls, responses=None):
+        """responses maps an API path to the bodies gh prints for it, one per call, repeating the last."""
+        return cls("owner/repo", api=_NullApi(responses or {}), sleep=lambda _seconds: None)
 
-    def merged_pull_request(self, sha):
-        if self._pulls is not None:
-            return self._pulls.get(sha)
-
-        pulls = self._api(f"repos/{self.repository}/commits/{sha}/pulls")
-        for pull in pulls:
-            if pull.get("merge_commit_sha") == sha and pull.get("merged_at"):
-                return pull
+    def merged_pull_request(self, sha, attempts=1):
+        """The pull request whose merge made sha. GitHub can take a few seconds to link a new merge to it."""
+        for attempt in range(attempts):
+            if attempt:
+                self._sleep(PULL_REQUEST_RETRY_SECONDS)
+            for pull in self._api(f"repos/{self.repository}/commits/{sha}/pulls"):
+                if pull.get("merge_commit_sha") == sha and pull.get("merged_at"):
+                    return pull
         return None
 
     def issue_events(self, number):
-        if self._events is not None:
-            return self._events.get(number, [])
-
         pages = self._api(f"repos/{self.repository}/issues/{number}/events", paginate=True)
         return [event for page in pages for event in page]
 
-    def _api(self, path, paginate=False):
-        args = ["gh", "api", path]
-        if paginate:
-            args += ["--paginate", "--slurp"]
-        result = subprocess.run(args, capture_output=True, text=True, check=True)
-        return json.loads(result.stdout)
+
+def _gh_api(path, paginate=False):
+    args = ["gh", "api", path]
+    if paginate:
+        args += ["--paginate", "--slurp"]
+    return json.loads(subprocess.run(args, stdout=subprocess.PIPE, text=True, check=True).stdout)
 
 
-def parse_version(text):
-    """(major, minor, patch) for an X.Y.Z version, or None for anything else."""
-    parts = text.split(".")
-    if len(parts) != 3 or not all(part.isdigit() for part in parts):
-        return None
-    return tuple(int(part) for part in parts)
+class _NullApi:
+    def __init__(self, responses):
+        self._responses = {path: list(bodies) for path, bodies in responses.items()}
+
+    def __call__(self, path, paginate=False):
+        bodies = self._responses.get(path, [[]])
+        return bodies.pop(0) if len(bodies) > 1 else bodies[0]
 
 
 def next_version(git):
@@ -123,12 +124,19 @@ def plan(git, github, sha, log=sys.stderr):
     """The version to release at sha, or None.
 
     Any pull request merged since the last release that had the release label when it merged starts a release,
-    not only the one at sha: a release run that failed or that a newer push replaced in the queue is picked up by
-    the next push.
+    not only the one at sha, so a newer push picks up a labeled merge whose run it replaced in the queue. When a
+    release's tag is already at sha, a run that tagged it is running again, so it finishes that release.
     """
+    tagged = git.release_tags(at=sha)
+    if tagged:
+        print(f"{tagged[0]} is at {sha}, so this run finishes that release", file=log)
+        return tagged[0][1:]
+
     last_tag = git.release_tags()[0]
-    for commit in git.first_parent_commits(last_tag, sha):
-        pull = github.merged_pull_request(commit)
+    commits = git.first_parent_commits(last_tag, sha)
+    for commit in commits:
+        attempts = PULL_REQUEST_ATTEMPTS if commit == commits[0] else 1
+        pull = github.merged_pull_request(commit, attempts=attempts)
         if pull and labeled_at_merge(github.issue_events(pull["number"]), pull["merged_at"]):
             version = next_version(git)
             print(f"#{pull['number']} merged with the {RELEASE_LABEL} label after {last_tag}: v{version}", file=log)
@@ -136,67 +144,6 @@ def plan(git, github, sha, log=sys.stderr):
 
     print(f"No pull request merged since {last_tag} had the {RELEASE_LABEL} label", file=log)
     return None
-
-
-def changes(changelog):
-    """The bullets under the changes heading, or None when there is no such heading."""
-    bullets = None
-    current = None
-
-    for line in changelog.splitlines():
-        if line.rstrip() == CHANGES_HEADING:
-            bullets = []
-            continue
-        if bullets is None:
-            continue
-        if line.startswith("## "):
-            break
-
-        if line.startswith(("- ", "* ")):
-            current = [line.rstrip()]
-            bullets.append(current)
-        elif current is not None and line.startswith((" ", "\t")) and line.strip():
-            current.append(line.rstrip())
-        else:
-            current = None
-
-    return None if bullets is None else ["\n".join(bullet) for bullet in bullets]
-
-
-def release_sections(git, version, date, ref="HEAD"):
-    """(version, date, bullets) for this release and every earlier one made from the changes section, newest first."""
-    sections = []
-    bullets = changes(git.changelog_at(ref)) or []
-
-    for tag in [tag for tag in git.release_tags() if parse_version(tag[1:]) < parse_version(version)]:
-        tag_bullets = changes(git.changelog_at(tag))
-        released = set(tag_bullets or [])
-        sections.append((version, date, [bullet for bullet in bullets if bullet not in released]))
-        if tag_bullets is None:
-            return sections
-        bullets, version, date = tag_bullets, tag[1:], git.commit_date(tag)
-
-    sections.append((version, date, bullets))
-    return sections
-
-
-def notes(git, version, ref="HEAD"):
-    _version, _date, bullets = release_sections(git, version, None, ref)[0]
-    return "\n".join(bullets) if bullets else NO_CHANGES
-
-
-def changelog(git, version, date, ref="HEAD"):
-    lines = git.changelog_at(ref).splitlines()
-    start = lines.index(CHANGES_HEADING)
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-
-    rendered = []
-    for section_version, section_date, bullets in release_sections(git, version, date, ref):
-        rendered += [f"## v{section_version} ({section_date})", ""]
-        rendered += bullets or [NO_CHANGES]
-        rendered.append("")
-
-    return "\n".join(lines[:start] + rendered + lines[end:]) + "\n"
 
 
 def main(argv=None):
@@ -211,17 +158,24 @@ def main(argv=None):
 
     changelog_parser = commands.add_parser("changelog")
     changelog_parser.add_argument("--version", required=True)
-    changelog_parser.add_argument("--date", required=True)
+
+    commands.add_parser("check")
 
     args = parser.parse_args(argv)
     git = Git()
 
-    if args.command == "plan":
-        print(plan(git, GitHub.create(os.environ["GITHUB_REPOSITORY"]), args.sha) or "")
-    elif args.command == "notes":
-        print(notes(git, args.version))
-    else:
-        sys.stdout.write(changelog(git, args.version, args.date))
+    try:
+        if args.command == "plan":
+            print(plan(git, GitHub.create(os.environ["GITHUB_REPOSITORY"]), args.sha) or "")
+        elif args.command == "notes":
+            print(notes(git, args.version))
+        elif args.command == "changelog":
+            sys.stdout.write(changelog(git, args.version))
+        else:
+            with open("CHANGELOG.md") as file:
+                check(file.read())
+    except ChangelogError as error:
+        sys.exit(str(error))
 
 
 if __name__ == "__main__":
