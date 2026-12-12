@@ -18,9 +18,24 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Node
+        uses: actions/setup-node@v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: .github/scripts/package-lock.json
+
+      - name: Install dependencies
+        working-directory: .github/scripts
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        working-directory: .github/scripts
+        run: npm run typecheck
+
       - name: Run tests
         working-directory: .github/scripts
-        run: python3 -m unittest -v test_release
+        run: npm test
 
       - name: Check that a release can read CHANGELOG.md
-        run: python3 .github/scripts/release.py check
+        run: node .github/scripts/release.ts check

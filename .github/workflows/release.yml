@@ -51,11 +51,16 @@ jobs:
       - name: List artifacts
         run: find target/distrib/
 
+      - name: Set up Node
+        uses: actions/setup-node@v5.0.0
+        with:
+          node-version: 24
+
       - name: Write release notes
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          python3 .github/scripts/release.py notes --version "$VERSION" > "$RUNNER_TEMP/notes.md"
+          node .github/scripts/release.ts notes --version "$VERSION" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
 
       # A re-run after a later step failed finds the tag already there. The next push won't retry the release,

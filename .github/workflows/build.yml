@@ -42,12 +42,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Set up Node
+        uses: actions/setup-node@v5.0.0
+        with:
+          node-version: 24
+
       - name: Pick the version if a merge since the last release had the release label
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="$(python3 .github/scripts/release.py plan --sha "$GITHUB_SHA")"
+          VERSION="$(node .github/scripts/release.ts plan --sha "$GITHUB_SHA")"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Write the changelog for the archives
@@ -56,7 +61,7 @@ jobs:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           mkdir -p "$RUNNER_TEMP/changelog"
-          python3 .github/scripts/release.py changelog --version "$VERSION" > "$RUNNER_TEMP/changelog/CHANGELOG.md"
+          node .github/scripts/release.ts changelog --version "$VERSION" > "$RUNNER_TEMP/changelog/CHANGELOG.md"
 
       - name: Upload the changelog
         if: steps.plan.outputs.version != ''
