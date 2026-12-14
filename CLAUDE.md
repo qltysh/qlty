@@ -20,6 +20,7 @@
 - Imports: group std first, then external crates, then internal modules
 - Comprehensive error handling with proper context using `context()` or `with_context()`
 - Use descriptive variable names that clearly express intent
+- Find files in the user's repository, such as config or version files, the way `Workspace::walker()` does, which skips gitignored files, instead of checking paths on disk directly. Qlty Cloud checks out only committed files, so a gitignored local file read directly changes results on one machine but not in Cloud.
 - Do not add low value comments, let the code speak for itself unless there is something non-obvious
 - Do not remove or modify existing comments unless explicitly asked to
 
