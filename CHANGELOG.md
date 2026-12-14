@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.681.0 (2026-12-14)
+
+### New
+
+- Use the project's Qlty Cloud analysis config in `qlty check`, `qlty fmt` and other analysis commands when `QLTY_CONNECTED_MODE=1` is set after `qlty auth login`, including in repositories without a `.qlty/qlty.toml` (#3095, #3096, #3097)
+
+### Improved
+
+- Write `.qlty/.gitignore` when `qlty init --dry-run` or an interrupted `qlty init` creates `.qlty/`, keeping its caches out of `git status` (#3096)
 
 ### Fixed
 
