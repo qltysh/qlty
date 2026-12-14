@@ -49,7 +49,7 @@ export class Git implements History {
   run(
     args: string[],
     { check = true } = {},
-  ): { status: number | null; stdout: string } {
+  ): { status: number | null; stdout: string; stderr: string } {
     const result = spawnSync("git", args, {
       cwd: this.cwd,
       encoding: "utf8",
@@ -70,6 +70,15 @@ export class Git implements History {
         (tag) => tag.startsWith("v") && parseVersion(tag.slice(1)) !== null,
       )
       .sort((a, b) => compareVersions(tagVersion(b), tagVersion(a)));
+  }
+
+  isAncestor(ancestor: string, commit: string): boolean {
+    const args = ["merge-base", "--is-ancestor", ancestor, commit];
+    const result = this.run(args, { check: false });
+    if (result.status !== 0 && result.status !== 1) {
+      throw new Error(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
+    }
+    return result.status === 0;
   }
 
   firstParentCommits(since: string, until: string): string[] {
@@ -172,13 +181,19 @@ function ghApi(path: string, paginate: boolean): unknown {
   );
 }
 
+class ReleaseTagError extends Error {}
+
+function nextMinor(tag: string): string {
+  const [major, minor] = tagVersion(tag);
+  return `${major}.${minor + 1}.0`;
+}
+
 export function nextVersion(git: Git): string {
   const [highest] = git.releaseTags();
   if (highest === undefined) {
     throw new Error("No vX.Y.Z tag to release after");
   }
-  const [major, minor] = tagVersion(highest);
-  return `${major}.${minor + 1}.0`;
+  return nextMinor(highest);
 }
 
 function createdAt(event: IssueEvent): string {
@@ -208,6 +223,73 @@ export function labeledAtMerge(
   return labeled;
 }
 
+/** The first pull request merged after since, up to sha, that had the release label when it merged. */
+async function labeledMerge(
+  git: Git,
+  github: GitHub,
+  since: string,
+  sha: string,
+): Promise<PullRequest | null> {
+  const commits = git.firstParentCommits(since, sha);
+  for (const commit of commits) {
+    const attempts = commit === commits[0] ? PULL_REQUEST_ATTEMPTS : 1;
+    const pull = await github.mergedPullRequest(commit, attempts);
+    if (
+      pull?.merged_at &&
+      labeledAtMerge(github.issueEvents(pull.number), pull.merged_at)
+    ) {
+      return pull;
+    }
+  }
+  return null;
+}
+
+/**
+ * The version of the release tag at sha, if a run of this pipeline could have made it.
+ *
+ * Anyone who can push a vX.Y.Z tag could otherwise tag an older commit, such as one from before a security fix, and
+ * re-run its build to publish it as a newer version. So the tag must be the next minor after the release below it,
+ * that release must come before sha, and a pull request merged between them must have had the release label.
+ */
+async function taggedRelease(
+  git: Git,
+  github: GitHub,
+  tagged: string,
+  sha: string,
+  log: (message: string) => void,
+): Promise<string> {
+  const previous = git
+    .releaseTags()
+    .find((tag) => compareVersions(tagVersion(tag), tagVersion(tagged)) < 0);
+  if (previous === undefined) {
+    throw new ReleaseTagError(
+      `${tagged} is at ${sha}, but no release comes before it`,
+    );
+  }
+
+  const expected = `v${nextMinor(previous)}`;
+  if (tagged !== expected) {
+    throw new ReleaseTagError(
+      `${tagged} is at ${sha}, but the release after ${previous} is ${expected}`,
+    );
+  }
+
+  if (!git.isAncestor(previous, sha)) {
+    throw new ReleaseTagError(
+      `${tagged} is at ${sha}, which doesn't come after ${previous}`,
+    );
+  }
+
+  if ((await labeledMerge(git, github, previous, sha)) === null) {
+    throw new ReleaseTagError(
+      `${tagged} is at ${sha}, but no pull request merged since ${previous} had the ${RELEASE_LABEL} label`,
+    );
+  }
+
+  log(`${tagged} is at ${sha}, so this run finishes that release`);
+  return tagged.slice(1);
+}
+
 /**
  * The version to release at sha, or null.
  *
@@ -223,25 +305,17 @@ export async function plan(
 ): Promise<string | null> {
   const [tagged] = git.releaseTags(sha);
   if (tagged !== undefined) {
-    log(`${tagged} is at ${sha}, so this run finishes that release`);
-    return tagged.slice(1);
+    return taggedRelease(git, github, tagged, sha, log);
   }
 
   const [lastTag] = git.releaseTags();
-  const commits = git.firstParentCommits(lastTag, sha);
-  for (const commit of commits) {
-    const attempts = commit === commits[0] ? PULL_REQUEST_ATTEMPTS : 1;
-    const pull = await github.mergedPullRequest(commit, attempts);
-    if (
-      pull?.merged_at &&
-      labeledAtMerge(github.issueEvents(pull.number), pull.merged_at)
-    ) {
-      const version = nextVersion(git);
-      log(
-        `#${pull.number} merged with the ${RELEASE_LABEL} label after ${lastTag}: v${version}`,
-      );
-      return version;
-    }
+  const pull = await labeledMerge(git, github, lastTag, sha);
+  if (pull !== null) {
+    const version = nextVersion(git);
+    log(
+      `#${pull.number} merged with the ${RELEASE_LABEL} label after ${lastTag}: v${version}`,
+    );
+    return version;
   }
 
   log(`No pull request merged since ${lastTag} had the ${RELEASE_LABEL} label`);
@@ -297,7 +371,13 @@ if (import.meta.main) {
   try {
     await main(process.argv.slice(2));
   } catch (error) {
-    if (!(error instanceof ChangelogError || error instanceof UsageError)) {
+    if (
+      !(
+        error instanceof ChangelogError ||
+        error instanceof ReleaseTagError ||
+        error instanceof UsageError
+      )
+    ) {
       throw error;
     }
     console.error(error.message);

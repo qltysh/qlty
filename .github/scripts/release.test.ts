@@ -265,8 +265,13 @@ describe("with a repository", () => {
     const events = (number: number, ...pages: unknown[]) => ({
       [`repos/owner/repo/issues/${number}/events`]: [pages],
     });
-    const run = (responses: Record<string, unknown[]>) =>
-      plan(repository.git, GitHub.createNull(responses), unlabeled, () => {});
+    const run = (responses: Record<string, unknown[]>, sha = unlabeled) =>
+      plan(repository.git, GitHub.createNull(responses), sha, () => {});
+    const labeledMerge = () => ({
+      ...pulls(labeled, [pullRequest(2, labeled)]),
+      ...pulls(unlabeled, [pullRequest(3, unlabeled)]),
+      ...events(2, [LABELED]),
+    });
 
     test("releases when the head was labeled", async () => {
       const responses = {
@@ -332,7 +337,7 @@ describe("with a repository", () => {
 
     test("finishes the release already tagged at the commit", async () => {
       repository.tag("v0.681.0", unlabeled);
-      assert.equal(await run({}), "0.681.0");
+      assert.equal(await run(labeledMerge()), "0.681.0");
     });
 
     test("finishes an older release tagged at the commit", async () => {
@@ -341,7 +346,45 @@ describe("with a repository", () => {
         "v0.682.0",
         changelogText("- Fix (#2)", "- Add (#3)", "- Add (#4)"),
       );
-      assert.equal(await run({}), "0.681.0");
+      assert.equal(await run(labeledMerge()), "0.681.0");
+    });
+
+    test("refuses a tag on a commit from before the release below it", async () => {
+      repository.tag("v0.681.0", unlabeled);
+      repository.tag("v0.682.0", labeled);
+      await assert.rejects(
+        run(labeledMerge(), labeled),
+        /v0\.682\.0 is at \w+, which doesn't come after v0\.681\.0/,
+      );
+    });
+
+    test("refuses a tag that isn't the next minor", async () => {
+      repository.tag("v0.690.0", unlabeled);
+      await assert.rejects(
+        run(labeledMerge()),
+        /v0\.690\.0 is at \w+, but the release after v0\.680\.0 is v0\.681\.0/,
+      );
+    });
+
+    test("refuses a tag with no labeled merge since the release below it", async () => {
+      repository.tag("v0.681.0", unlabeled);
+      const responses = {
+        ...pulls(labeled, [pullRequest(2, labeled)]),
+        ...pulls(unlabeled, [pullRequest(3, unlabeled)]),
+        ...events(2, [OTHER_LABEL]),
+      };
+      await assert.rejects(
+        run(responses),
+        /no pull request merged since v0\.680\.0 had the release label/,
+      );
+    });
+
+    test("refuses a tag below every release", async () => {
+      repository.tag("v0.1.0", unlabeled);
+      await assert.rejects(
+        run(labeledMerge()),
+        /v0\.1\.0 is at \w+, but no release comes before it/,
+      );
     });
   });
 
