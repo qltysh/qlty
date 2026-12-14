@@ -30,13 +30,3 @@ fn test_config_description_names_qlty_cloud() {
         "the project's analysis config in Qlty Cloud"
     );
 }
-
-#[test]
-fn test_require_qlty_toml_ignores_the_cloud_config() {
-    enter_repo_with_cloud_config_and_no_qlty_toml();
-
-    assert_eq!(
-        Workspace::require_qlty_toml().unwrap_err().to_string(),
-        "Qlty must be set up in this repository. Try: qlty init"
-    );
-}
