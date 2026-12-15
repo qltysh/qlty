@@ -19,7 +19,6 @@ mod ui;
 mod upgrade;
 
 pub use arguments::Arguments;
-pub use auth::{clear_auth_token, load_or_retrieve_auth_token, store_auth_token};
 pub use errors::CommandError;
 pub use exe_name::get_exe_name;
 pub use initializer::Initializer;

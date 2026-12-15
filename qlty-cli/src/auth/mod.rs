@@ -1,6 +1,6 @@
 mod auth_flow;
 mod credentials;
-use anyhow::{Error, Result};
+use anyhow::{anyhow, Error, Result};
 use auth_flow::{launch_login_server, wait_for_login, AppState};
 use console::style;
 pub use credentials::{
@@ -16,29 +16,21 @@ use tracing::{debug, info, warn};
 const TOKEN_ENV_VAR: &str = "QLTY_TOKEN";
 pub const LOGIN_EXPIRED: &str =
     "Your Qlty Cloud login expired or was deleted. Run `qlty auth login` to log in again.";
+const NOT_LOGGED_IN: &str = "You aren't logged in to Qlty Cloud. Run `qlty auth login` to log in.";
+const NO_BROWSER: &str = "Couldn't open a browser to log in. Create a token at https://qlty.sh/user/settings/cli and pipe it into `qlty auth login --token -` instead.";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BrowserFallback {
-    Fail,
-    PrintUrl,
-}
-
-pub fn load_or_retrieve_auth_token() -> Result<String> {
+pub fn load_auth_token() -> Result<String> {
     if let Some(token) = env_token() {
         // bypass validation when env var is set since this is an intentional override of credential lookup
         return Ok(token);
     }
 
-    resolve_auth_token(
-        || read_token().map(|token| token.trim().to_string()),
-        validate_auth_token,
-        || auth_via_browser(BrowserFallback::Fail).map(|token| token.trim().to_string()),
-    )
+    resolve_auth_token(saved_token(), validate_auth_token)
 }
 
 pub fn load_ai_fixes_token(settings: &mut Settings) {
-    set_ai_fixes_token(settings, load_or_retrieve_auth_token());
+    set_ai_fixes_token(settings, load_auth_token());
 }
 
 fn set_ai_fixes_token(settings: &mut Settings, token: Result<String>) {
@@ -65,11 +57,7 @@ fn ai_fixes_token_rejected_message(token_from_env: bool) -> &'static str {
 }
 
 pub fn login_via_browser() -> Result<String> {
-    auth_via_browser(BrowserFallback::PrintUrl).map(|token| token.trim().to_string())
-}
-
-pub fn has_saved_login() -> bool {
-    saved_login(read_token())
+    auth_via_browser().map(|token| token.trim().to_string())
 }
 
 pub fn saved_token() -> Result<Option<String>> {
@@ -88,10 +76,6 @@ fn saved_token_from(read: Result<String>) -> Result<Option<String>> {
     }
 }
 
-fn saved_login(read: Result<String>) -> bool {
-    !matches!(read, Err(err) if is_missing_login(&err))
-}
-
 pub fn env_token() -> Option<String> {
     token_from_env_value(env::var(TOKEN_ENV_VAR).ok())
 }
@@ -103,30 +87,19 @@ fn token_from_env_value(value: Option<String>) -> Option<String> {
 }
 
 fn resolve_auth_token(
-    read_token: impl Fn() -> Result<String>,
+    saved_token: Result<Option<String>>,
     validate_token: impl Fn(&str) -> Result<()>,
-    login: impl Fn() -> Result<String>,
 ) -> Result<String> {
-    if let Ok(token) = read_token() {
-        match validate_token(&token) {
-            Ok(()) => return Ok(token),
-            Err(err) if is_rejected_token(&err) => {
-                warn!("Saved auth token was rejected, attempting to re-authenticate");
-                eprintln!(
-                    "Your Qlty Cloud login expired or was deleted. Log in again to replace it."
-                );
-            }
-            Err(err) => {
-                return Err(err.context(
-                    "Couldn't reach Qlty Cloud to check your login. Your login is still saved.",
-                ))
-            }
+    let token = saved_token?.ok_or_else(|| anyhow!(NOT_LOGGED_IN))?;
+    match validate_token(&token) {
+        Ok(()) => Ok(token),
+        Err(err) if is_rejected_token(&err) => {
+            warn!("Saved auth token was rejected: {err}");
+            Err(anyhow!(LOGIN_EXPIRED))
         }
+        Err(err) => Err(err
+            .context("Couldn't reach Qlty Cloud to check your login. Your login is still saved.")),
     }
-
-    let token = login()?;
-    validate_token(&token)?;
-    Ok(token)
 }
 
 fn validate_auth_token(auth_token: &str) -> Result<()> {
@@ -143,7 +116,7 @@ fn is_rejected_token(err: &Error) -> bool {
         )
 }
 
-fn auth_via_browser(fallback: BrowserFallback) -> Result<String> {
+fn auth_via_browser() -> Result<String> {
     let state = AppState::default();
     let (server, replies) = launch_login_server(state.clone())?;
     info!("Auth login server started on port {}", server.base_url);
@@ -157,12 +130,7 @@ fn auth_via_browser(fallback: BrowserFallback) -> Result<String> {
     let hostname = whoami::fallible::hostname().ok();
     let open_url = state.login_page_url(&server.base_url, hostname.as_deref())?;
     info!("Opening browser to {}", open_url);
-    open_login_page(
-        &open_url,
-        webbrowser::open,
-        fallback,
-        std::io::stderr().is_terminal(),
-    )?;
+    open_login_page(&open_url, webbrowser::open, std::io::stderr().is_terminal())?;
 
     let token = wait_for_login(&replies, LOGIN_TIMEOUT)?;
     eprintln!("Login successful! Your credentials have been stored for future use.");
@@ -172,17 +140,15 @@ fn auth_via_browser(fallback: BrowserFallback) -> Result<String> {
 fn open_login_page(
     url: &str,
     open: impl Fn(&str) -> std::io::Result<()>,
-    fallback: BrowserFallback,
     stderr_is_terminal: bool,
 ) -> Result<()> {
     if let Err(err) = open(url) {
-        // Only an explicit login waits for someone to open the URL by hand. Other callers can run unattended, such as in CI.
-        if fallback == BrowserFallback::Fail || !stderr_is_terminal {
-            return Err(Error::from(err).context("Couldn't open a browser to log in"));
+        if !stderr_is_terminal {
+            return Err(Error::from(err).context(NO_BROWSER));
         }
         warn!("Failed to open browser: {}", err);
         eprintln!(
-            "Couldn't open a browser. Open this URL to log in:\n\n  {}\n",
+            "Couldn't open a browser. Open this URL to log in, or run `qlty auth login --token` to paste a token instead:\n\n  {}\n",
             style(url).underlined()
         );
     }
@@ -193,28 +159,6 @@ fn open_login_page(
 mod tests {
     use super::*;
     use anyhow::{bail, Context};
-    use std::cell::Cell;
-
-    #[test]
-    fn saved_login_when_token_is_read() {
-        assert!(saved_login(Ok("qltyp_saved".to_string())));
-    }
-
-    #[test]
-    fn no_saved_login_when_credential_is_missing() {
-        let read: Result<String> =
-            Err(keyring::Error::NoEntry).context("Failed to get access token");
-        assert!(!saved_login(read));
-    }
-
-    #[test]
-    fn saved_login_when_credential_storage_fails() {
-        let read: Result<String> = Err(keyring::Error::NoStorageAccess(
-            std::io::Error::other("keychain locked").into(),
-        ))
-        .context("Failed to get access token");
-        assert!(saved_login(read));
-    }
 
     #[test]
     fn saved_token_is_trimmed() {
@@ -254,42 +198,33 @@ mod tests {
     }
 
     #[test]
+    fn uses_saved_token_that_qlty_cloud_accepts() {
+        let result = resolve_auth_token(Ok(Some("qltyp_saved".to_string())), |_| Ok(()));
+        assert_eq!(result.unwrap(), "qltyp_saved");
+    }
+
+    #[test]
+    fn asks_to_log_in_without_saved_token() {
+        let result = resolve_auth_token(Ok(None), |_| Ok(()));
+        assert_eq!(result.unwrap_err().to_string(), NOT_LOGGED_IN);
+    }
+
+    #[test]
+    fn asks_to_log_in_again_when_saved_token_is_rejected() {
+        let result =
+            resolve_auth_token(Ok(Some("qltyp_saved".to_string())), |_| Err(unauthorized()));
+        assert_eq!(result.unwrap_err().to_string(), LOGIN_EXPIRED);
+    }
+
+    #[test]
     fn keeps_saved_token_when_error_is_not_caused_by_token() {
-        let logins = Cell::new(0);
-        let result = resolve_auth_token(
-            || Ok("qltyp_saved".to_string()),
-            |_| bail!("relative URL without a base"),
-            || {
-                logins.set(logins.get() + 1);
-                Ok("qltyp_new".to_string())
-            },
+        let result = resolve_auth_token(Ok(Some("qltyp_saved".to_string())), |_| {
+            bail!("relative URL without a base")
+        });
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Couldn't reach Qlty Cloud to check your login. Your login is still saved."
         );
-        assert!(result.is_err());
-        assert_eq!(logins.get(), 0);
-    }
-
-    #[test]
-    fn replaces_rejected_saved_token_with_new_login() {
-        let result = resolve_auth_token(
-            || Ok("qltyp_saved".to_string()),
-            |token| {
-                (token != "qltyp_saved")
-                    .then_some(())
-                    .ok_or_else(unauthorized)
-            },
-            || Ok("qltyp_new".to_string()),
-        );
-        assert_eq!(result.unwrap(), "qltyp_new");
-    }
-
-    #[test]
-    fn fails_when_new_login_is_rejected() {
-        let result = resolve_auth_token(
-            || bail!("no saved token"),
-            |_| Err(unauthorized()),
-            || Ok("qltyp_new".to_string()),
-        );
-        assert!(result.is_err());
     }
 
     fn no_browser(_: &str) -> std::io::Result<()> {
@@ -301,35 +236,17 @@ mod tests {
 
     #[test]
     fn login_page_prints_url_at_terminal_when_browser_cannot_open() {
-        assert!(open_login_page(
-            "https://qlty.sh/login",
-            no_browser,
-            BrowserFallback::PrintUrl,
-            true
-        )
-        .is_ok());
+        assert!(open_login_page("https://qlty.sh/login", no_browser, true).is_ok());
     }
 
     #[test]
-    fn login_page_fails_without_terminal_when_browser_cannot_open() {
-        assert!(open_login_page(
-            "https://qlty.sh/login",
-            no_browser,
-            BrowserFallback::PrintUrl,
-            false
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn login_page_fails_at_terminal_when_caller_cannot_wait() {
-        assert!(open_login_page(
-            "https://qlty.sh/login",
-            no_browser,
-            BrowserFallback::Fail,
-            true
-        )
-        .is_err());
+    fn login_page_suggests_token_without_terminal_when_browser_cannot_open() {
+        assert_eq!(
+            open_login_page("https://qlty.sh/login", no_browser, false)
+                .unwrap_err()
+                .to_string(),
+            NO_BROWSER
+        );
     }
 
     #[test]

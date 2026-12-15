@@ -33,7 +33,6 @@ pub struct Arguments {
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     /// Manage authentication
-    #[command(hide = true)]
     Auth(auth::Arguments),
 
     /// Run an analysis build

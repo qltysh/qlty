@@ -35,14 +35,12 @@ pub enum LoginError {
 #[derive(Deserialize, Debug)]
 struct AuthFlowQueryParams {
     state: String,
-    code: Option<String>,
     login_code: Option<String>,
     error: Option<String>,
     redirect_uri: Option<String>,
 }
 
 enum Reply {
-    Token { token: String, redirect_uri: String },
     LoginCode { code: String, redirect_uri: String },
     Error(String),
 }
@@ -185,15 +183,10 @@ fn parse_reply(url: &str, state: &AppState) -> Result<Reply> {
         bail!("Redirect URI does not match login URL");
     }
 
-    // The new login sends a single-use code in `login_code`. The old login sends the token itself in `code`.
-    match (params.login_code, params.code) {
-        (Some(code), _) => Ok(Reply::LoginCode { code, redirect_uri }),
-        (None, Some(token)) => Ok(Reply::Token {
-            token,
-            redirect_uri,
-        }),
-        (None, None) => bail!("Missing login code"),
-    }
+    let code = params
+        .login_code
+        .ok_or_else(|| anyhow!("Missing login code"))?;
+    Ok(Reply::LoginCode { code, redirect_uri })
 }
 
 fn finish(
@@ -211,10 +204,6 @@ fn finish(
             let page = format!("{} You can close this tab.", err);
             return (Response::from_string(page).boxed(), Err(err));
         }
-        Reply::Token {
-            token,
-            redirect_uri,
-        } => (Ok(token), redirect_uri),
         Reply::LoginCode { code, redirect_uri } => ((state.exchange)(state, &code), redirect_uri),
     };
 
@@ -345,30 +334,12 @@ mod tests {
     }
 
     #[test]
-    fn test_auth_flow_get() {
-        let state = AppState::test("123");
-        let (server, _replies) = launch_login_server(state).unwrap();
-        let resp = ureq::builder()
-            .redirects(0)
-            .build()
-            .get(&server.base_url)
-            .query("state", "123")
-            .query("code", "ABCDEFG")
-            .query("redirect_uri", "https://example.com")
-            .call()
-            .unwrap();
-
-        assert_eq!(resp.status(), 307);
-        assert_eq!(resp.header("Location").unwrap(), "https://example.com");
-    }
-
-    #[test]
     fn test_auth_flow_wrong_state() {
         let state = AppState::test("123");
         let (server, _replies) = launch_login_server(state).unwrap();
         assert!(ureq::get(&server.base_url)
             .query("state", "456")
-            .query("code", "ABCDEFG")
+            .query("login_code", "LOGINCODE")
             .query("redirect_uri", "https://example.com")
             .call()
             .is_err());
@@ -380,7 +351,7 @@ mod tests {
         let (server, _replies) = launch_login_server(state).unwrap();
         assert!(ureq::get(&server.base_url)
             .query("state", "123")
-            .query("code", "ABCDEFG")
+            .query("login_code", "LOGINCODE")
             .call()
             .is_err());
     }
@@ -391,7 +362,7 @@ mod tests {
         let (server, _replies) = launch_login_server(state).unwrap();
         assert!(ureq::get(&server.base_url)
             .query("state", "123")
-            .query("code", "ABCDEFG")
+            .query("login_code", "LOGINCODE")
             .query("redirect_uri", "http://example.com")
             .call()
             .is_err());
@@ -407,7 +378,7 @@ mod tests {
             .build()
             .get(&server.base_url)
             .query("state", "123")
-            .query("code", "ABCDEFG")
+            .query("login_code", "LOGINCODE")
             .query("redirect_uri", "https://example.com/?complete")
             .call()
             .unwrap();
@@ -427,40 +398,6 @@ mod tests {
             .is_err());
 
         assert_eq!(read_token().unwrap(), "ABCDEFG");
-    }
-
-    #[test]
-    fn test_auth_flow_old_login_replies_with_token() {
-        let state = AppState::test("123");
-        let (server, replies) = launch_login_server(state).unwrap();
-        ureq::builder()
-            .redirects(0)
-            .build()
-            .get(&server.base_url)
-            .query("state", "123")
-            .query("code", "ABCDEFG")
-            .query("redirect_uri", "https://example.com/?complete")
-            .call()
-            .unwrap();
-
-        assert_eq!(replies.recv().unwrap().unwrap(), "ABCDEFG");
-    }
-
-    #[test]
-    fn test_auth_flow_login_code_is_exchanged_for_token() {
-        let state = AppState::test("123");
-        let (server, replies) = launch_login_server(state).unwrap();
-        ureq::builder()
-            .redirects(0)
-            .build()
-            .get(&server.base_url)
-            .query("state", "123")
-            .query("login_code", "LOGINCODE")
-            .query("redirect_uri", "https://example.com/?complete")
-            .call()
-            .unwrap();
-
-        assert_eq!(replies.recv().unwrap().unwrap(), "ABCDEFG");
     }
 
     #[test]
@@ -602,8 +539,8 @@ mod tests {
     #[test]
     fn test_finish_fails_when_token_cannot_be_saved() {
         let state = AppState::test("123");
-        let reply = Reply::Token {
-            token: "ABCDEFG".to_string(),
+        let reply = Reply::LoginCode {
+            code: "LOGINCODE".to_string(),
             redirect_uri: "https://example.com".to_string(),
         };
         let (_, result) = finish(reply, &state, |_| Err(anyhow!("keychain locked")));
@@ -627,11 +564,11 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_reply_without_code() {
+    fn test_parse_reply_with_only_a_token_fails() {
         let state = AppState::test("123");
         assert_eq!(
             parse_reply(
-                "/login/device?state=123&redirect_uri=https%3A%2F%2Fexample.com",
+                "/login/device?state=123&code=ABCDEFG&redirect_uri=https%3A%2F%2Fexample.com",
                 &state
             )
             .err()
