@@ -314,28 +314,52 @@ mod tests {
     }
 
     #[test]
-    fn test_local_config_commands() {
+    fn test_init_writes_local_config() {
         assert!(writes_or_checks_local_config(&["qlty", "init"]));
+    }
+
+    #[test]
+    fn test_config_validate_checks_local_config() {
         assert!(writes_or_checks_local_config(&[
             "qlty", "config", "validate"
         ]));
+    }
+
+    #[test]
+    fn test_config_migrate_writes_local_config() {
         assert!(writes_or_checks_local_config(&[
             "qlty", "config", "migrate"
         ]));
+    }
+
+    #[test]
+    fn test_plugins_enable_writes_local_config() {
         assert!(writes_or_checks_local_config(&[
             "qlty", "plugins", "enable", "eslint"
         ]));
+    }
+
+    #[test]
+    fn test_plugins_disable_writes_local_config() {
         assert!(writes_or_checks_local_config(&[
             "qlty", "plugins", "disable", "eslint"
         ]));
+    }
+
+    #[test]
+    fn test_plugins_upgrade_writes_local_config() {
         assert!(writes_or_checks_local_config(&[
             "qlty", "plugins", "upgrade", "eslint"
         ]));
     }
 
     #[test]
-    fn test_analysis_commands_do_not_write_or_check_local_config() {
+    fn test_check_does_not_write_or_check_local_config() {
         assert!(!writes_or_checks_local_config(&["qlty", "check"]));
+    }
+
+    #[test]
+    fn test_plugins_list_does_not_write_or_check_local_config() {
         assert!(!writes_or_checks_local_config(&["qlty", "plugins", "list"]));
     }
 
