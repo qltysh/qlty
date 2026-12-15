@@ -579,6 +579,9 @@ fn merge_enabled_plugins(existing: &EnabledPlugin, new: &EnabledPlugin) -> Enabl
         mode: Some(merged_mode),
         version,
         skip_upstream: new.skip_upstream.or(existing.skip_upstream),
+        allow_unverified_download: new
+            .allow_unverified_download
+            .or(existing.allow_unverified_download),
         package_file: new.package_file.clone().or(existing.package_file.clone()),
         triggers: prioritize_new_array(&existing.triggers, &new.triggers),
         fetch: prioritize_new_array(&existing.fetch, &new.fetch),
@@ -826,6 +829,56 @@ mod test {
         assert!(warnings.is_empty(), "Unexpected warnings: {:?}", warnings);
     }
 
+    fn plugin_allowing_unverified_download() -> toml::Value {
+        Table(toml! {
+            config_version = "0"
+
+            [[plugin]]
+            name = "terraform"
+            version = "1.5.7"
+            allow_unverified_download = true
+
+            [plugins.definitions.terraform]
+            downloads = ["terraform"]
+        })
+    }
+
+    #[test]
+    fn test_allow_unverified_download_loads_from_toml() {
+        let config = Builder::toml_to_config(plugin_allowing_unverified_download()).unwrap();
+
+        assert_eq!(config.plugin[0].allow_unverified_download, Some(true));
+    }
+
+    #[test]
+    fn test_allow_unverified_download_emits_no_warning() {
+        let _ctx = WarningTestContext::new();
+
+        Builder::toml_to_config(plugin_allowing_unverified_download()).unwrap();
+
+        assert_eq!(collected_warnings(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_unknown_download_checksum_platform_is_rejected() {
+        let config: toml::Table = toml::from_str(
+            r#"
+            config_version = "0"
+
+            [[plugins.downloads.terraform.system]]
+            cpu = "aarch64"
+            os = "macos"
+            url = "https://example.com/terraform"
+
+            [plugins.downloads.terraform.sha256."1.16.0"]
+            darwin_arm64 = "0000000000000000000000000000000000000000000000000000000000000000"
+            "#,
+        )
+        .unwrap();
+
+        assert!(Builder::toml_to_config(Table(config)).is_err());
+    }
+
     #[test]
     fn test_unknown_fields_emit_warning() {
         let _ctx = WarningTestContext::new();
@@ -1017,6 +1070,7 @@ mod test {
             version: "1.0.0".to_string(),
             triggers: vec![CheckTrigger::Manual],
             skip_upstream: Some(true),
+            allow_unverified_download: Some(true),
             package_file: Some("package1".to_string()),
             fetch: vec![PluginFetch {
                 url: "url1".to_string(),
@@ -1039,6 +1093,7 @@ mod test {
             version: "2.0.0".to_string(),
             triggers: vec![CheckTrigger::PreCommit],
             skip_upstream: Some(false),
+            allow_unverified_download: Some(false),
             package_file: Some("package2".to_string()),
             fetch: vec![PluginFetch {
                 url: "url2".to_string(),
@@ -1062,6 +1117,7 @@ mod test {
         assert_eq!(merged.version, "2.0.0");
         assert_eq!(merged.triggers, vec![CheckTrigger::PreCommit]);
         assert_eq!(merged.skip_upstream, Some(false));
+        assert_eq!(merged.allow_unverified_download, Some(false));
         assert_eq!(merged.package_file, Some("package2".to_string()));
         assert_eq!(merged.fetch.len(), 1);
         assert_eq!(merged.package_filters, vec!["filter2"]);
@@ -1289,6 +1345,7 @@ mod test {
                 version: "1.0.0".to_string(),
                 triggers: vec![CheckTrigger::Manual],
                 skip_upstream: Some(true),
+                allow_unverified_download: None,
                 package_file: Some("package1".to_string()),
                 fetch: vec![PluginFetch {
                     url: "url1".to_string(),
@@ -1310,6 +1367,7 @@ mod test {
                 version: "2.0.0".to_string(),
                 triggers: vec![CheckTrigger::PreCommit],
                 skip_upstream: Some(false),
+                allow_unverified_download: None,
                 package_file: Some("package2".to_string()),
                 fetch: vec![PluginFetch {
                     url: "url2".to_string(),

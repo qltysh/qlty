@@ -19,7 +19,7 @@ pub use self::overrides::Override;
 use self::smells::Smells;
 pub use builder::Builder;
 pub use coverage::Coverage;
-pub use download::{Cpu, DownloadDef, DownloadFileType, OperatingSystem, System};
+pub use download::{Cpu, DownloadDef, DownloadFileType, OperatingSystem, System, SystemPlatform};
 pub use exclude::Exclude;
 pub use file_type::FileType;
 pub use language::Language;

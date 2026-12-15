@@ -442,6 +442,9 @@ pub struct PluginDef {
 
     #[serde(default = "default_tab_column_width")]
     pub tab_column_width: usize,
+
+    #[serde(skip)]
+    pub allow_unverified_download: bool,
 }
 
 fn default_idempotent() -> bool {
@@ -733,6 +736,11 @@ pub struct EnabledPlugin {
 
     #[serde(default)]
     pub prefix: Option<String>,
+
+    /// Install a download that has no pinned SHA-256 checksum for this version, without
+    /// verifying it. A download that doesn't match its pinned checksum is never installed.
+    #[serde(default)]
+    pub allow_unverified_download: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]

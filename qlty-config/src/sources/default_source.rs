@@ -49,11 +49,62 @@ impl SourceFetch for DefaultSource {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::config::{Builder, PluginDef, SystemPlatform};
+    use crate::QltyConfig;
+
+    fn default_config() -> QltyConfig {
+        Builder::toml_to_config(DefaultSource {}.toml().unwrap()).unwrap()
+    }
+
+    fn unpinned_downloads(config: &QltyConfig, name: &str, plugin: &PluginDef) -> Vec<String> {
+        let versions = [&plugin.known_good_version, &plugin.latest_version];
+
+        plugin
+            .downloads
+            .iter()
+            .filter_map(|download_name| config.plugins.downloads.get(download_name))
+            .filter(|download| download.verifies_checksums())
+            .flat_map(|download| {
+                versions.iter().copied().flatten().flat_map(move |version| {
+                    download.systems.iter().filter_map(move |system| {
+                        download
+                            .pinned_sha256(version, system)
+                            .is_none()
+                            .then(|| format!("{name} {version} {}", system.platform()))
+                    })
+                })
+            })
+            .collect()
+    }
 
     #[test]
     fn test_plugin_tomls() {
         let default_source = DefaultSource {};
         let plugin_tomls = default_source.plugin_tomls().unwrap();
         assert!(plugin_tomls.len() > 10);
+    }
+
+    #[test]
+    fn test_downloads_with_checksums_pin_known_good_and_latest_versions() {
+        let config = default_config();
+
+        let unpinned: Vec<String> = config
+            .plugins
+            .definitions
+            .iter()
+            .flat_map(|(name, plugin)| unpinned_downloads(&config, name, plugin))
+            .collect();
+
+        assert_eq!(unpinned, Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_terraform_pins_the_known_good_version() {
+        let config = default_config();
+
+        assert_eq!(
+            config.plugins.downloads["terraform"].sha256["1.16.0"][&SystemPlatform::LinuxX86_64],
+            "41d05b927aa174f15d1228c4eba832a323b716c68b415ef5a00179f46cc602d3"
+        );
     }
 }

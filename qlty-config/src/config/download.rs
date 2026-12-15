@@ -1,5 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, Default, JsonSchema)]
@@ -80,6 +81,56 @@ pub struct System {
     pub os: OperatingSystem,
 }
 
+impl System {
+    pub fn platform(&self) -> SystemPlatform {
+        match (&self.os, &self.cpu) {
+            (OperatingSystem::Linux, Cpu::X86_64) => SystemPlatform::LinuxX86_64,
+            (OperatingSystem::Linux, Cpu::Aarch64) => SystemPlatform::LinuxAarch64,
+            (OperatingSystem::MacOS, Cpu::X86_64) => SystemPlatform::MacosX86_64,
+            (OperatingSystem::MacOS, Cpu::Aarch64) => SystemPlatform::MacosAarch64,
+            (OperatingSystem::Windows, Cpu::X86_64) => SystemPlatform::WindowsX86_64,
+            (OperatingSystem::Windows, Cpu::Aarch64) => SystemPlatform::WindowsAarch64,
+        }
+    }
+}
+
+#[derive(
+    Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, JsonSchema,
+)]
+pub enum SystemPlatform {
+    #[serde(rename = "linux_x86_64")]
+    LinuxX86_64,
+    #[serde(rename = "linux_aarch64")]
+    LinuxAarch64,
+    #[serde(rename = "macos_x86_64")]
+    MacosX86_64,
+    #[serde(rename = "macos_aarch64")]
+    MacosAarch64,
+    #[serde(rename = "windows_x86_64")]
+    WindowsX86_64,
+    #[serde(rename = "windows_aarch64")]
+    WindowsAarch64,
+}
+
+impl SystemPlatform {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::LinuxX86_64 => "linux_x86_64",
+            Self::LinuxAarch64 => "linux_aarch64",
+            Self::MacosX86_64 => "macos_x86_64",
+            Self::MacosAarch64 => "macos_aarch64",
+            Self::WindowsX86_64 => "windows_x86_64",
+            Self::WindowsAarch64 => "windows_aarch64",
+        }
+    }
+}
+
+impl std::fmt::Display for SystemPlatform {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, JsonSchema)]
 pub struct DownloadDef {
     pub binary_name: Option<String>,
@@ -89,6 +140,12 @@ pub struct DownloadDef {
 
     #[serde(rename = "system")]
     pub systems: Vec<System>,
+
+    /// SHA-256 digests of the downloaded files, by version and then by platform, such as
+    /// `linux_x86_64`. Once any are declared, a version without one for the current
+    /// platform is not installed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sha256: BTreeMap<String, BTreeMap<SystemPlatform, String>>,
 }
 
 impl Default for DownloadDef {
@@ -97,7 +154,20 @@ impl Default for DownloadDef {
             binary_name: None,
             strip_components: default_strip_components(),
             systems: vec![],
+            sha256: BTreeMap::new(),
         }
+    }
+}
+
+impl DownloadDef {
+    pub fn verifies_checksums(&self) -> bool {
+        !self.sha256.is_empty()
+    }
+
+    pub fn pinned_sha256(&self, version: &str, system: &System) -> Option<&String> {
+        self.sha256
+            .get(version)
+            .and_then(|platforms| platforms.get(&system.platform()))
     }
 }
 
