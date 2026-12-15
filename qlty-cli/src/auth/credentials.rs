@@ -1,11 +1,16 @@
 use anyhow::{Context, Error, Result};
 use keyring::Entry;
 use std::sync::{Arc, LazyLock, Mutex};
+use thiserror::Error;
 
 pub const SERVICE: &str = "qlty-cli";
 pub const DEFAULT_USER: &str = "default";
 
 static ENTRY: LazyLock<Mutex<Option<Arc<Entry>>>> = LazyLock::new(|| Mutex::new(None));
+
+#[derive(Debug, Error)]
+#[error("Failed to create keyring entry for service '{SERVICE}' and user '{DEFAULT_USER}'")]
+pub struct StorageUnavailable(#[source] pub keyring::Error);
 
 pub fn read_token() -> Result<String> {
     entry()?
@@ -25,6 +30,10 @@ pub fn delete_token() -> Result<()> {
         .with_context(|| "Failed to delete access token".to_string())
 }
 
+pub fn is_unavailable(err: &Error) -> bool {
+    err.is::<StorageUnavailable>()
+}
+
 pub fn is_missing(err: &Error) -> bool {
     matches!(
         err.downcast_ref::<keyring::Error>(),
@@ -42,12 +51,7 @@ fn entry() -> Result<Arc<Entry>> {
     match &*guard {
         Some(entry) => Ok(entry.clone()),
         None => {
-            let entry = Arc::new(Entry::new(SERVICE, DEFAULT_USER).with_context(|| {
-                format!(
-                    "Failed to create keyring entry for service '{}' and user '{}'",
-                    SERVICE, DEFAULT_USER
-                )
-            })?);
+            let entry = Arc::new(Entry::new(SERVICE, DEFAULT_USER).map_err(StorageUnavailable)?);
             guard.replace(entry.clone());
             Ok(entry)
         }

@@ -158,7 +158,7 @@ fn handle_result(
                 }
             }
 
-            connected_mode::repeat_warning();
+            connected_mode::print_closing_note();
             std::process::exit(command_success.exit_code());
         }
         Err(command_error) => {
@@ -212,7 +212,7 @@ fn handle_result(
                 }
             }
 
-            connected_mode::repeat_warning();
+            connected_mode::print_closing_note();
             telemetry.track_command_error(&command_error).ok();
             std::process::exit(command_error.exit_code());
         }

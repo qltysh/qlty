@@ -3,17 +3,19 @@ mod credentials;
 use anyhow::{Error, Result};
 use auth_flow::{launch_login_server, wait_for_login, AppState};
 use console::style;
-use credentials::read_token;
 pub use credentials::{
     delete_token as clear_auth_token, is_missing as is_missing_login,
     write_token as store_auth_token,
 };
+use credentials::{is_unavailable as is_storage_unavailable, read_token};
 use qlty_check::Settings;
 use qlty_cloud::InvalidTokenCharacterError;
 use std::{env, io::IsTerminal as _, thread, time::Duration};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 const TOKEN_ENV_VAR: &str = "QLTY_TOKEN";
+pub const LOGIN_EXPIRED: &str =
+    "Your Qlty Cloud login expired or was deleted. Run `qlty auth login` to log in again.";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +80,10 @@ fn saved_token_from(read: Result<String>) -> Result<Option<String>> {
     match read {
         Ok(token) => Ok(Some(token.trim().to_string())),
         Err(err) if is_missing_login(&err) => Ok(None),
+        Err(err) if is_storage_unavailable(&err) => {
+            debug!("No credential storage, so no saved login: {err:#}");
+            Ok(None)
+        }
         Err(err) => Err(err),
     }
 }
@@ -222,6 +228,15 @@ mod tests {
     fn no_saved_token_when_credential_is_missing() {
         let read: Result<String> =
             Err(keyring::Error::NoEntry).context("Failed to get access token");
+        assert_eq!(saved_token_from(read).unwrap(), None);
+    }
+
+    #[test]
+    fn no_saved_token_without_credential_storage() {
+        let read: Result<String> = Err(credentials::StorageUnavailable(
+            keyring::Error::PlatformFailure(std::io::Error::other("keyctl blocked").into()),
+        )
+        .into());
         assert_eq!(saved_token_from(read).unwrap(), None);
     }
 
