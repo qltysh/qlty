@@ -34,6 +34,7 @@ interface PullRequest {
 export interface IssueEvent {
   event?: string;
   label?: { name?: string } | null;
+  actor?: { login?: string } | null;
   created_at?: string;
 }
 
@@ -177,7 +178,7 @@ export class GitHub {
       `repos/${this.repository}/collaborators/${encodeURIComponent(login)}/permission`,
       false,
     ) as { role_name?: string };
-    return body.role_name ?? null;
+    return body.role_name || null;
   }
 
   branchHead(branch: string): string | null {
@@ -222,42 +223,59 @@ function byCreatedAt(a: IssueEvent, b: IssueEvent): number {
   return createdAt(a) < createdAt(b) ? -1 : createdAt(a) > createdAt(b) ? 1 : 0;
 }
 
-/** Whether the label was on the pull request when it merged. */
-export function labeledAtMerge(
+/** The event that added the label, if the label was on the pull request when it merged. */
+export function labelAtMerge(
   events: IssueEvent[],
   mergedAt: string,
   label = RELEASE_LABEL,
-): boolean {
-  let labeled = false;
+): IssueEvent | null {
+  let added: IssueEvent | null = null;
   for (const event of [...events].sort(byCreatedAt)) {
     if (
       (event.event === "labeled" || event.event === "unlabeled") &&
       event.label?.name === label &&
       createdAt(event) <= mergedAt
     ) {
-      labeled = event.event === "labeled";
+      added = event.event === "labeled" ? event : null;
     }
   }
-  return labeled;
+  return added;
 }
 
-/** The first pull request merged after since, up to sha, that had the release label when it merged. */
+function canRelease(role: string | null): boolean {
+  return role !== null && RELEASE_ROLES.includes(role);
+}
+
+/**
+ * The first pull request merged after since, up to sha, that had the release label when it merged. The label counts
+ * only when a maintainer or admin added it, so the people who can release with a label are those who can by hand.
+ */
 async function labeledMerge(
   git: Git,
   github: GitHub,
   since: string,
   sha: string,
+  log: (message: string) => void,
 ): Promise<PullRequest | null> {
   const commits = git.firstParentCommits(since, sha);
   for (const commit of commits) {
     const attempts = commit === commits[0] ? PULL_REQUEST_ATTEMPTS : 1;
     const pull = await github.mergedPullRequest(commit, attempts);
-    if (
-      pull?.merged_at &&
-      labeledAtMerge(github.issueEvents(pull.number), pull.merged_at)
-    ) {
+    const added = pull?.merged_at
+      ? labelAtMerge(github.issueEvents(pull.number), pull.merged_at)
+      : null;
+    if (pull === null || added === null) {
+      continue;
+    }
+
+    const login = added.actor?.login;
+    const role = login === undefined ? null : github.role(login);
+    if (canRelease(role)) {
       return pull;
     }
+    log(
+      `#${pull.number} had the ${RELEASE_LABEL} label, but ${login ?? "an unknown user"} added it and their role is ${role ?? "unknown"}, so it doesn't count`,
+    );
   }
   return null;
 }
@@ -303,7 +321,7 @@ async function finishLabeledRelease(
   log: (message: string) => void,
 ): Promise<string> {
   const previous = checkTag(git, tagged, sha);
-  if ((await labeledMerge(git, github, previous, sha)) === null) {
+  if ((await labeledMerge(git, github, previous, sha, log)) === null) {
     throw new RefusedReleaseError(
       `${tagged} is at ${sha}, but no pull request merged since ${previous} had the ${RELEASE_LABEL} label`,
     );
@@ -332,7 +350,7 @@ export async function plan(
   }
 
   const [lastTag] = git.releaseTags();
-  const pull = await labeledMerge(git, github, lastTag, sha);
+  const pull = await labeledMerge(git, github, lastTag, sha, log);
   if (pull !== null) {
     const version = nextVersion(git);
     log(
@@ -358,7 +376,7 @@ export async function planManual(
   log: (message: string) => void = console.error,
 ): Promise<string> {
   const role = github.role(actor);
-  if (role === null || !RELEASE_ROLES.includes(role)) {
+  if (!canRelease(role)) {
     throw new RefusedReleaseError(
       `Only maintainers and admins can start a release by hand, and ${actor}'s role is ${role ?? "unknown"}`,
     );

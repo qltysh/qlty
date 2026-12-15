@@ -15,7 +15,7 @@ import {
   Git,
   GitHub,
   type IssueEvent,
-  labeledAtMerge,
+  labelAtMerge,
   nextVersion,
   plan,
   planManual,
@@ -171,25 +171,27 @@ describe("check", () => {
   });
 });
 
-describe("labeledAtMerge", () => {
+describe("labelAtMerge", () => {
   const event = (
     kind: string,
     name: string,
     createdAt: string,
+    login = "maintainer",
   ): IssueEvent => ({
     event: kind,
     label: { name },
+    actor: { login },
     created_at: createdAt,
   });
 
   test("labeled before merge", () => {
     const events = [event("labeled", "release", "2026-12-10T10:00:00Z")];
-    assert.equal(labeledAtMerge(events, "2026-12-10T11:00:00Z"), true);
+    assert.equal(labelAtMerge(events, "2026-12-10T11:00:00Z"), events[0]);
   });
 
   test("labeled after merge", () => {
     const events = [event("labeled", "release", "2026-12-10T12:00:00Z")];
-    assert.equal(labeledAtMerge(events, "2026-12-10T11:00:00Z"), false);
+    assert.equal(labelAtMerge(events, "2026-12-10T11:00:00Z"), null);
   });
 
   test("unlabeled before merge", () => {
@@ -197,7 +199,7 @@ describe("labeledAtMerge", () => {
       event("labeled", "release", "2026-12-10T09:00:00Z"),
       event("unlabeled", "release", "2026-12-10T10:00:00Z"),
     ];
-    assert.equal(labeledAtMerge(events, "2026-12-10T11:00:00Z"), false);
+    assert.equal(labelAtMerge(events, "2026-12-10T11:00:00Z"), null);
   });
 
   test("unlabeled after merge", () => {
@@ -205,12 +207,21 @@ describe("labeledAtMerge", () => {
       event("unlabeled", "release", "2026-12-10T12:00:00Z"),
       event("labeled", "release", "2026-12-10T09:00:00Z"),
     ];
-    assert.equal(labeledAtMerge(events, "2026-12-10T11:00:00Z"), true);
+    assert.equal(labelAtMerge(events, "2026-12-10T11:00:00Z"), events[1]);
+  });
+
+  test("labeled again by someone else", () => {
+    const events = [
+      event("labeled", "release", "2026-12-10T08:00:00Z", "writer"),
+      event("unlabeled", "release", "2026-12-10T09:00:00Z", "maintainer"),
+      event("labeled", "release", "2026-12-10T10:00:00Z", "maintainer"),
+    ];
+    assert.equal(labelAtMerge(events, "2026-12-10T11:00:00Z"), events[2]);
   });
 
   test("other label", () => {
     const events = [event("labeled", "bug", "2026-12-10T10:00:00Z")];
-    assert.equal(labeledAtMerge(events, "2026-12-10T11:00:00Z"), false);
+    assert.equal(labelAtMerge(events, "2026-12-10T11:00:00Z"), null);
   });
 });
 
@@ -239,12 +250,26 @@ describe("with a repository", () => {
     const LABELED = {
       event: "labeled",
       label: { name: "release" },
+      actor: { login: "maintainer" },
       created_at: "2026-12-10T10:00:00Z",
+    };
+    const LABELED_BY_WRITER = {
+      ...LABELED,
+      actor: { login: "writer" },
     };
     const OTHER_LABEL = {
       event: "labeled",
       label: { name: "bug" },
+      actor: { login: "maintainer" },
       created_at: "2026-12-10T10:00:00Z",
+    };
+    const ROLES = {
+      "repos/owner/repo/collaborators/maintainer/permission": [
+        { role_name: "maintain" },
+      ],
+      "repos/owner/repo/collaborators/writer/permission": [
+        { role_name: "write" },
+      ],
     };
     let labeled: string;
     let unlabeled: string;
@@ -267,7 +292,12 @@ describe("with a repository", () => {
       [`repos/owner/repo/issues/${number}/events`]: [pages],
     });
     const run = (responses: Record<string, unknown[]>, sha = unlabeled) =>
-      plan(repository.git, GitHub.createNull(responses), sha, () => {});
+      plan(
+        repository.git,
+        GitHub.createNull({ ...ROLES, ...responses }),
+        sha,
+        () => {},
+      );
     const labeledMerge = () => ({
       ...pulls(labeled, [pullRequest(2, labeled)]),
       ...pulls(unlabeled, [pullRequest(3, unlabeled)]),
@@ -323,6 +353,24 @@ describe("with a repository", () => {
       assert.equal(await run(responses), null);
     });
 
+    test("skips a label a writer added", async () => {
+      const responses = {
+        ...pulls(unlabeled, [pullRequest(3, unlabeled)]),
+        ...events(3, [LABELED_BY_WRITER]),
+      };
+      assert.equal(await run(responses), null);
+    });
+
+    test("releases for an earlier merge a maintainer labeled after a writer's", async () => {
+      const responses = {
+        ...pulls(labeled, [pullRequest(2, labeled)]),
+        ...pulls(unlabeled, [pullRequest(3, unlabeled)]),
+        ...events(2, [LABELED]),
+        ...events(3, [LABELED_BY_WRITER]),
+      };
+      assert.equal(await run(responses), "0.681.0");
+    });
+
     test("skips commits without a pull request", async () => {
       assert.equal(await run({}), null);
     });
@@ -373,6 +421,19 @@ describe("with a repository", () => {
         ...pulls(labeled, [pullRequest(2, labeled)]),
         ...pulls(unlabeled, [pullRequest(3, unlabeled)]),
         ...events(2, [OTHER_LABEL]),
+      };
+      await assert.rejects(
+        run(responses),
+        /no pull request merged since v0\.680\.0 had the release label/,
+      );
+    });
+
+    test("refuses a tag whose only labeled merge a writer labeled", async () => {
+      repository.tag("v0.681.0", unlabeled);
+      const responses = {
+        ...pulls(labeled, [pullRequest(2, labeled)]),
+        ...pulls(unlabeled, [pullRequest(3, unlabeled)]),
+        ...events(2, [LABELED_BY_WRITER]),
       };
       await assert.rejects(
         run(responses),
