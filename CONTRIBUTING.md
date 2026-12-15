@@ -69,7 +69,11 @@ A pull request that changes what users see in the CLI adds one bullet at the top
 - End with the pull request number and no period: `(#3080)`. Thank a contributor from outside the Qlty team after it: `(#2750) — thanks @cussiol!`
 - Leave out why the change was made, internal names, and lists of everything it touched.
 
-To release, a maintainer adds the `release` label to a pull request before merging it. The merge publishes the next minor version, with the bullets added since the last release as its notes, and moves `latest` to it once the install, attestation and Homebrew checks pass. A change merged without the label goes out with the next labeled merge. To roll back, cancel any Build run that's still releasing, then run the Promote a Release workflow with the previous version. `latest` stays there until the next labeled merge.
+To release, a maintainer adds the `release` label to a pull request before merging it. The merge publishes the next minor version, with the bullets added since the last release as its notes, and moves `latest` to it once the install, attestation and Homebrew checks pass. A change merged without the label goes out with the next release.
+
+To release `main` without merging a pull request, a maintainer or admin runs the Build workflow on `main` with the `release` option checked. It publishes `main` as it is when the run starts, the same way a labeled merge does. A run that fails before tagging can be re-run only while `main` hasn't moved; after that, start a new run.
+
+To roll back, cancel any Build run that's still releasing, then run the Promote a Release workflow with the previous version. `latest` stays there until the next release.
 
 ### CLI Test Fixtures
 

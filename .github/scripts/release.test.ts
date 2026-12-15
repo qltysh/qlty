@@ -18,6 +18,7 @@ import {
   labeledAtMerge,
   nextVersion,
   plan,
+  planManual,
 } from "./release.ts";
 
 const OLD_RELEASES = `## v0.680.0 (2026-12-09)
@@ -384,6 +385,98 @@ describe("with a repository", () => {
       await assert.rejects(
         run(labeledMerge()),
         /v0\.1\.0 is at \w+, but no release comes before it/,
+      );
+    });
+  });
+
+  describe("planManual", () => {
+    let head: string;
+
+    beforeEach(() => {
+      repository.release("v0.680.0", changelogText());
+      head = repository.commit(changelogText("- Fix (#2)"));
+    });
+
+    const role = (name: string) => ({
+      "repos/owner/repo/collaborators/octocat/permission": [
+        { role_name: name },
+      ],
+    });
+    const mainAt = (sha: string) => ({
+      "repos/owner/repo/git/ref/heads/main": [{ object: { sha } }],
+    });
+    const run = (
+      responses: Record<string, unknown[]>,
+      { sha = head, rerun = false } = {},
+    ) =>
+      planManual(
+        repository.git,
+        GitHub.createNull(responses),
+        { sha, actor: "octocat", rerun },
+        () => {},
+      );
+
+    test("releases main for a maintainer", async () => {
+      assert.equal(await run(role("maintain")), "0.681.0");
+    });
+
+    test("releases main for an admin", async () => {
+      assert.equal(await run(role("admin")), "0.681.0");
+    });
+
+    test("refuses a writer", async () => {
+      await assert.rejects(
+        run(role("write")),
+        /Only maintainers and admins can start a release by hand, and octocat's role is write/,
+      );
+    });
+
+    test("refuses a user with no role", async () => {
+      await assert.rejects(run({}), /octocat's role is unknown/);
+    });
+
+    test("refuses when main is already released", async () => {
+      repository.tag("v0.681.0", head);
+      await assert.rejects(
+        run(role("maintain")),
+        /v0\.681\.0 is already at \w+, so there's nothing new to release/,
+      );
+    });
+
+    test("re-run releases when main hasn't moved", async () => {
+      const responses = { ...role("maintain"), ...mainAt(head) };
+      assert.equal(await run(responses, { rerun: true }), "0.681.0");
+    });
+
+    test("re-run refuses when main has moved", async () => {
+      const newer = repository.commit(
+        changelogText("- Add (#3)", "- Fix (#2)"),
+      );
+      const responses = { ...role("maintain"), ...mainAt(newer) };
+      await assert.rejects(
+        run(responses, { rerun: true }),
+        /main is at \w+, not \w+, so this run would release an older commit/,
+      );
+    });
+
+    test("re-run finishes the release it tagged", async () => {
+      repository.tag("v0.681.0", head);
+      assert.equal(await run(role("maintain"), { rerun: true }), "0.681.0");
+    });
+
+    test("re-run refuses a tag that isn't the next minor", async () => {
+      repository.tag("v0.690.0", head);
+      await assert.rejects(
+        run(role("maintain"), { rerun: true }),
+        /the release after v0\.680\.0 is v0\.681\.0/,
+      );
+    });
+
+    test("re-run refuses a writer", async () => {
+      repository.tag("v0.681.0", head);
+      await assert.rejects(
+        run(role("write"), { rerun: true }),
+        /octocat's role is write/,
       );
     });
   });

@@ -15,18 +15,24 @@ on:
       - Cargo.*
       - rust-toolchain.toml
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Release main as the next minor version. Only maintainers and admins can."
+        type: boolean
+        default: false
 permissions:
   contents: read
 # Pushes to main run one at a time, so a release picks its version after the release before it is tagged. A new push
 # replaces one still waiting, and the plan job of the newer run picks up a labeled merge from the replaced one. A re-run
 # gets a group of its own, so it neither replaces a waiting push nor is replaced by one.
+# Releases started by hand queue in a group of their own, because nothing would pick up one that a push replaced.
 concurrency:
-  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('{0}-main', github.workflow) || format('{0}-{1}', github.workflow, github.run_id) }}
+  group: ${{ github.run_attempt == '1' && (github.event_name == 'push' && format('{0}-main', github.workflow) || inputs.release && format('{0}-release-by-hand', github.workflow)) || format('{0}-{1}', github.workflow, github.run_id) }}
   cancel-in-progress: false
 jobs:
   plan:
     name: Plan the release
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -47,12 +53,20 @@ jobs:
         with:
           node-version: 24
 
-      - name: Pick the version if a merge since the last release had the release label
+      - name: Pick the version for a labeled merge or a release started by hand
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          MANUAL_BY: ${{ github.event_name == 'workflow_dispatch' && github.triggering_actor || '' }}
         run: |
-          VERSION="$(node .github/scripts/release.ts plan --sha "$GITHUB_SHA")"
+          ARGS=(--sha "$GITHUB_SHA")
+          if [ -n "$MANUAL_BY" ]; then
+            ARGS+=(--manual-by "$MANUAL_BY")
+            if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+              ARGS+=(--rerun)
+            fi
+          fi
+          VERSION="$(node .github/scripts/release.ts plan "${ARGS[@]}")"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Write the changelog for the archives
@@ -78,7 +92,7 @@ jobs:
       contents: read
       attestations: write
       id-token: write
-    if: github.event.commits && github.event.commits[0] && needs.plan.outputs.version != ''
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.version != ''
     strategy:
       fail-fast: false
       matrix:
@@ -263,7 +277,7 @@ jobs:
 
   release:
     needs: [plan, compile, extra]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.version != ''
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.version != ''
     permissions:
       contents: read
       id-token: write

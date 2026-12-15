@@ -21,6 +21,7 @@ import {
 } from "./changelog.ts";
 
 const RELEASE_LABEL = "release";
+const RELEASE_ROLES = ["admin", "maintain"];
 const PULL_REQUEST_ATTEMPTS = 5;
 const PULL_REQUEST_RETRY_MS = 5000;
 
@@ -169,6 +170,23 @@ export class GitHub {
     ) as IssueEvent[][];
     return pages.flat();
   }
+
+  /** The user's role in the repository, such as admin, maintain or write, or a custom role's name. */
+  role(login: string): string | null {
+    const body = this.#api(
+      `repos/${this.repository}/collaborators/${encodeURIComponent(login)}/permission`,
+      false,
+    ) as { role_name?: string };
+    return body.role_name ?? null;
+  }
+
+  branchHead(branch: string): string | null {
+    const body = this.#api(
+      `repos/${this.repository}/git/ref/heads/${branch}`,
+      false,
+    ) as { object?: { sha?: string } };
+    return body.object?.sha ?? null;
+  }
 }
 
 function ghApi(path: string, paginate: boolean): unknown {
@@ -181,7 +199,7 @@ function ghApi(path: string, paginate: boolean): unknown {
   );
 }
 
-class ReleaseTagError extends Error {}
+class RefusedReleaseError extends Error {}
 
 function nextMinor(tag: string): string {
   const [major, minor] = tagVersion(tag);
@@ -245,43 +263,48 @@ async function labeledMerge(
 }
 
 /**
- * The version of the release tag at sha, if a run of this pipeline could have made it.
+ * The release tag below tagged, once tagged is a tag a run of this pipeline could have made at sha.
  *
  * Anyone who can push a vX.Y.Z tag could otherwise tag an older commit, such as one from before a security fix, and
- * re-run its build to publish it as a newer version. So the tag must be the next minor after the release below it,
- * that release must come before sha, and a pull request merged between them must have had the release label.
+ * re-run its build to publish it as a newer version. So the tag must be the next minor after the release below it, and
+ * that release must come before sha.
  */
-async function taggedRelease(
-  git: Git,
-  github: GitHub,
-  tagged: string,
-  sha: string,
-  log: (message: string) => void,
-): Promise<string> {
+function checkTag(git: Git, tagged: string, sha: string): string {
   const previous = git
     .releaseTags()
     .find((tag) => compareVersions(tagVersion(tag), tagVersion(tagged)) < 0);
   if (previous === undefined) {
-    throw new ReleaseTagError(
+    throw new RefusedReleaseError(
       `${tagged} is at ${sha}, but no release comes before it`,
     );
   }
 
   const expected = `v${nextMinor(previous)}`;
   if (tagged !== expected) {
-    throw new ReleaseTagError(
+    throw new RefusedReleaseError(
       `${tagged} is at ${sha}, but the release after ${previous} is ${expected}`,
     );
   }
 
   if (!git.isAncestor(previous, sha)) {
-    throw new ReleaseTagError(
+    throw new RefusedReleaseError(
       `${tagged} is at ${sha}, which doesn't come after ${previous}`,
     );
   }
 
+  return previous;
+}
+
+async function finishLabeledRelease(
+  git: Git,
+  github: GitHub,
+  tagged: string,
+  sha: string,
+  log: (message: string) => void,
+): Promise<string> {
+  const previous = checkTag(git, tagged, sha);
   if ((await labeledMerge(git, github, previous, sha)) === null) {
-    throw new ReleaseTagError(
+    throw new RefusedReleaseError(
       `${tagged} is at ${sha}, but no pull request merged since ${previous} had the ${RELEASE_LABEL} label`,
     );
   }
@@ -305,7 +328,7 @@ export async function plan(
 ): Promise<string | null> {
   const [tagged] = git.releaseTags(sha);
   if (tagged !== undefined) {
-    return taggedRelease(git, github, tagged, sha, log);
+    return finishLabeledRelease(git, github, tagged, sha, log);
   }
 
   const [lastTag] = git.releaseTags();
@@ -322,6 +345,49 @@ export async function plan(
   return null;
 }
 
+/**
+ * The version to release at sha, for a release a maintainer or admin started by hand.
+ *
+ * sha is main as it was when the run started. A re-run keeps the sha of the run it repeats, so it releases sha only if
+ * main hasn't moved since, or finishes the release the run it repeats already tagged.
+ */
+export async function planManual(
+  git: Git,
+  github: GitHub,
+  { sha, actor, rerun }: { sha: string; actor: string; rerun: boolean },
+  log: (message: string) => void = console.error,
+): Promise<string> {
+  const role = github.role(actor);
+  if (role === null || !RELEASE_ROLES.includes(role)) {
+    throw new RefusedReleaseError(
+      `Only maintainers and admins can start a release by hand, and ${actor}'s role is ${role ?? "unknown"}`,
+    );
+  }
+
+  const [tagged] = git.releaseTags(sha);
+  if (tagged !== undefined && !rerun) {
+    throw new RefusedReleaseError(
+      `${tagged} is already at ${sha}, so there's nothing new to release`,
+    );
+  }
+  if (tagged !== undefined) {
+    checkTag(git, tagged, sha);
+    log(`${tagged} is at ${sha}, so this run finishes that release`);
+    return tagged.slice(1);
+  }
+
+  const head = rerun ? github.branchHead("main") : sha;
+  if (head !== sha) {
+    throw new RefusedReleaseError(
+      `main is at ${head}, not ${sha}, so this run would release an older commit. Start a new release from main`,
+    );
+  }
+
+  const version = nextVersion(git);
+  log(`${actor} started a release of ${sha}: v${version}`);
+  return version;
+}
+
 class UsageError extends Error {}
 
 function required(value: string | undefined, name: string): string {
@@ -335,7 +401,12 @@ async function main(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   const { values } = parseArgs({
     args: rest,
-    options: { sha: { type: "string" }, version: { type: "string" } },
+    options: {
+      sha: { type: "string" },
+      version: { type: "string" },
+      "manual-by": { type: "string" },
+      rerun: { type: "boolean", default: false },
+    },
   });
   const git = new Git();
 
@@ -344,9 +415,13 @@ async function main(argv: string[]): Promise<void> {
       const github = GitHub.create(
         required(process.env.GITHUB_REPOSITORY, "GITHUB_REPOSITORY"),
       );
-      console.log(
-        (await plan(git, github, required(values.sha, "--sha"))) ?? "",
-      );
+      const sha = required(values.sha, "--sha");
+      const actor = values["manual-by"];
+      const version =
+        actor === undefined
+          ? await plan(git, github, sha)
+          : await planManual(git, github, { sha, actor, rerun: values.rerun });
+      console.log(version ?? "");
       break;
     }
     case "notes":
@@ -362,7 +437,7 @@ async function main(argv: string[]): Promise<void> {
       break;
     default:
       throw new UsageError(
-        "Usage: release.ts plan --sha SHA | notes --version X.Y.Z | changelog --version X.Y.Z | check",
+        "Usage: release.ts plan --sha SHA [--manual-by LOGIN [--rerun]] | notes --version X.Y.Z | changelog --version X.Y.Z | check",
       );
   }
 }
@@ -374,7 +449,7 @@ if (import.meta.main) {
     if (
       !(
         error instanceof ChangelogError ||
-        error instanceof ReleaseTagError ||
+        error instanceof RefusedReleaseError ||
         error instanceof UsageError
       )
     ) {

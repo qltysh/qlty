@@ -59,15 +59,15 @@ jobs:
           [ "$(yq '.on.push | has("tags") or has("tags-ignore") or has("branches-ignore")' "$BUILD")" = "false" ] \
             || fail "${BUILD} must not run on push to tags (on.push.tags, tags-ignore or branches-ignore)"
 
-          # github.event.commits is only set on push events, so with push limited to main the attesting job is skipped
-          # on pull_request and workflow_dispatch runs.
+          # A run started by hand can be on any branch, so the attesting job's if: must start with the check for main and
+          # join anything else to it with &&. Pull request runs have a refs/pull/ ref, so they're skipped too.
           for JOB in $ATTEST_JOBS; do
             CONDITION="$(JOB="$JOB" yq '.jobs[strenv(JOB)].if // ""' "$BUILD")"
             case "$CONDITION" in
               *"||"*) fail "The if: of job '${JOB}' in ${BUILD} must not contain ||: ${CONDITION}" ;;
-              *github.event.commits*) ;;
-              *) fail "Job '${JOB}' in ${BUILD} attests without the if: that limits it to push events (github.event.commits)" ;;
+              "github.ref == 'refs/heads/main'" | "github.ref == 'refs/heads/main' && "*) ;;
+              *) fail "The if: of job '${JOB}' in ${BUILD} must start with github.ref == 'refs/heads/main', so it attests only on main: ${CONDITION}" ;;
             esac
           done
 
-          echo "${BUILD} attests in job(s) ${ATTEST_JOBS//$'\n'/, } on push to main only"
+          echo "${BUILD} attests in job(s) ${ATTEST_JOBS//$'\n'/, } on main only"
