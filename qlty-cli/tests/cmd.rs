@@ -35,7 +35,6 @@ fn command_output(output: &Output) -> String {
     )
 }
 
-#[cfg(unix)]
 fn run_qlty_with_no_cloud_config(value: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_qlty"))
         .env("QLTY_TELEMETRY", "off")
@@ -55,6 +54,7 @@ fn no_cloud_config_variable_accepts_an_empty_value() {
     assert!(run_qlty_with_no_cloud_config("").status.success());
 }
 
+#[cfg(unix)]
 #[test]
 fn non_unicode_argument_does_not_panic() {
     use std::os::unix::ffi::OsStrExt;
