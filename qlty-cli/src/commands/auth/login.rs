@@ -4,11 +4,12 @@ use anyhow::{Context, Result};
 use clap::Args;
 use console::style;
 use dialoguer::Input;
+use std::io::{BufRead, IsTerminal};
 
 #[derive(Args, Debug)]
 pub struct Login {
-    /// Provide a CLI token manually or use "-" to read from standard input (see https://qlty.sh/user/settings/cli)
-    #[arg(long)]
+    /// Log in with a CLI token from https://qlty.sh/user/settings/cli. Leave the value out, or use "-", to paste it or pipe it in
+    #[arg(long, num_args = 0..=1, default_missing_value = "-")]
     pub token: Option<String>,
 }
 
@@ -16,16 +17,20 @@ impl Login {
     pub fn execute(&self, _args: &Arguments) -> Result<CommandSuccess, CommandError> {
         if let Some(mut token) = self.token.clone() {
             if token.is_empty() || token == "-" {
-                eprintln!(
-                    "Generate a token from {} and paste it here.",
-                    style("https://qlty.sh/user/settings/cli")
-                        .underlined()
-                        .green()
-                );
-                token = Input::<String>::new()
-                    .with_prompt("Token")
-                    .interact_text()
-                    .with_context(|| "Invalid input")?;
+                token = if std::io::stdin().is_terminal() {
+                    eprintln!(
+                        "Generate a token from {} and paste it here.",
+                        style("https://qlty.sh/user/settings/cli")
+                            .underlined()
+                            .green()
+                    );
+                    Input::<String>::new()
+                        .with_prompt("Token")
+                        .interact_text()
+                        .with_context(|| "Invalid input")?
+                } else {
+                    piped_token(std::io::stdin().lock())?
+                };
             }
 
             store_auth_token(checked_token(&token)?)?;
@@ -46,6 +51,14 @@ fn browser_login(env_token: Option<String>, login: impl Fn() -> Result<String>) 
     }
     login()?;
     Ok(())
+}
+
+fn piped_token(mut input: impl BufRead) -> Result<String> {
+    let mut token = String::new();
+    input
+        .read_line(&mut token)
+        .context("Couldn't read the token from standard input")?;
+    Ok(token)
 }
 
 fn checked_token(token: &str) -> Result<&str, CommandError> {
@@ -81,6 +94,14 @@ mod tests {
         })
         .unwrap();
         assert_eq!(logins.get(), 1);
+    }
+
+    #[test]
+    fn reads_first_line_of_piped_token() {
+        assert_eq!(
+            piped_token("qltyp_0123456789abcdefghijklmnop\nnext\n".as_bytes()).unwrap(),
+            "qltyp_0123456789abcdefghijklmnop\n"
+        );
     }
 
     #[test]

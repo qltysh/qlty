@@ -19,7 +19,6 @@ mod ui;
 mod upgrade;
 
 pub use arguments::Arguments;
-pub use auth::{clear_auth_token, load_or_retrieve_auth_token, store_auth_token};
 pub use errors::CommandError;
 pub use exe_name::get_exe_name;
 pub use initializer::Initializer;
@@ -158,7 +157,7 @@ fn handle_result(
                 }
             }
 
-            connected_mode::repeat_warning();
+            connected_mode::print_closing_note();
             std::process::exit(command_success.exit_code());
         }
         Err(command_error) => {
@@ -212,7 +211,7 @@ fn handle_result(
                 }
             }
 
-            connected_mode::repeat_warning();
+            connected_mode::print_closing_note();
             telemetry.track_command_error(&command_error).ok();
             std::process::exit(command_error.exit_code());
         }

@@ -3,31 +3,27 @@ use std::{fmt, io, sync::mpsc, sync::OnceLock, thread, time::Duration};
 use anyhow::Result;
 use console::style;
 use qlty_cloud::InvalidTokenCharacterError;
-use qlty_config::{config::Builder, env::bool_var, Workspace};
+use qlty_config::{config::Builder, Workspace};
 use serde::Deserialize;
 use tracing::{debug, info, warn};
 use url::Url;
 
-use crate::auth::saved_token;
+use crate::auth::{env_token, saved_login, SavedLogin, LOGIN_EXPIRED};
 
-pub const GATE_ENV_VAR: &str = "QLTY_CONNECTED_MODE";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const UNREACHABLE: &str = "Qlty Cloud couldn't be reached.";
-const LOGIN_REJECTED: &str = "Your Qlty Cloud login expired or was deleted.";
 const UNREADABLE: &str = "The CLI couldn't read Qlty Cloud's answer.";
 const LOGIN_UNREADABLE: &str = "The saved Qlty Cloud login couldn't be read.";
 
-static WARNING: OnceLock<String> = OnceLock::new();
+static CLOSING_NOTE: OnceLock<String> = OnceLock::new();
 
 pub fn install() {
-    if bool_var(GATE_ENV_VAR).unwrap_or(false) {
-        Builder::set_cloud_config_loader(cloud_config);
-    }
+    Builder::set_cloud_config_loader(cloud_config);
 }
 
-pub fn repeat_warning() {
-    if let Some(warning) = WARNING.get() {
-        eprintln!("{warning}");
+pub fn print_closing_note() {
+    if let Some(note) = CLOSING_NOTE.get() {
+        eprintln!("{note}");
     }
 }
 
@@ -35,7 +31,14 @@ fn cloud_config(workspace: &Workspace) -> Option<String> {
     let repository = origin_repository(workspace)?;
     let has_qlty_toml = matches!(workspace.config_exists(), Ok(true));
 
-    match answer(&repository, saved_token())? {
+    let login = saved_login();
+    if matches!(login, Ok(SavedLogin::Missing)) {
+        if let Some(hint) = login_hint(&repository, has_qlty_toml, env_token().is_some()) {
+            CLOSING_NOTE.set(hint).ok();
+        }
+    }
+
+    match answer(&repository, login)? {
         Answer::Config { toml, settings_url } => {
             info!("Using the analysis config from Qlty Cloud for {repository}");
             eprintln!(
@@ -53,7 +56,7 @@ fn cloud_config(workspace: &Workspace) -> Option<String> {
                 unavailable_message(&repository, &reason, has_qlty_toml)
             );
             eprintln!("{warning}");
-            WARNING.set(warning).ok();
+            CLOSING_NOTE.set(warning).ok();
             None
         }
     }
@@ -67,6 +70,16 @@ fn using_notice(repository: &GitHubRepository, settings_url: &str, has_qlty_toml
     }
 }
 
+fn login_hint(
+    repository: &GitHubRepository,
+    has_qlty_toml: bool,
+    token_from_env: bool,
+) -> Option<String> {
+    (!has_qlty_toml && !token_from_env).then(|| {
+        format!("If your team manages {repository}'s analysis config in Qlty Cloud, run `qlty auth login` to use it.")
+    })
+}
+
 fn unavailable_message(repository: &GitHubRepository, reason: &str, has_qlty_toml: bool) -> String {
     if has_qlty_toml {
         format!("Couldn't get {repository}'s analysis config from Qlty Cloud, so this run uses .qlty/qlty.toml. {reason}")
@@ -75,9 +88,10 @@ fn unavailable_message(repository: &GitHubRepository, reason: &str, has_qlty_tom
     }
 }
 
-fn answer(repository: &GitHubRepository, saved_token: Result<Option<String>>) -> Option<Answer> {
-    match saved_token {
-        Ok(token) => token.map(|token| fetch(repository, &token)),
+fn answer(repository: &GitHubRepository, saved_login: Result<SavedLogin>) -> Option<Answer> {
+    match saved_login {
+        Ok(SavedLogin::Token(token)) => Some(fetch(repository, &token)),
+        Ok(SavedLogin::Missing | SavedLogin::NoStorage) => None,
         Err(err) => {
             debug!("The saved login couldn't be read: {err:#}");
             Some(Answer::Unavailable(LOGIN_UNREADABLE.to_string()))
@@ -174,7 +188,7 @@ fn fetch(repository: &GitHubRepository, token: &str) -> Answer {
     let request = match client.get(&path) {
         Ok(request) => request.timeout(REQUEST_TIMEOUT),
         Err(err) if err.is::<InvalidTokenCharacterError>() => {
-            return Answer::Unavailable(LOGIN_REJECTED.to_string());
+            return Answer::Unavailable(LOGIN_EXPIRED.to_string());
         }
         Err(err) => {
             debug!("Couldn't build the analysis config request: {err:#}");
@@ -205,7 +219,7 @@ fn interpret(result: Result<ureq::Response, ureq::Error>) -> Answer {
             debug!("Qlty Cloud has no project this login can read for the origin remote");
             Answer::NoCloudConfig
         }
-        Err(ureq::Error::Status(401, _)) => Answer::Unavailable(LOGIN_REJECTED.to_string()),
+        Err(ureq::Error::Status(401, _)) => Answer::Unavailable(LOGIN_EXPIRED.to_string()),
         Err(ureq::Error::Status(status, response)) if status < 500 => Answer::Unavailable(
             error_detail(response)
                 .unwrap_or_else(|| format!("Qlty Cloud refused the request (HTTP {status}).")),
@@ -398,8 +412,46 @@ mod tests {
     }
 
     #[test]
+    fn test_login_hint_without_a_qlty_toml() {
+        assert_eq!(
+            login_hint(&repository("acme", "app").unwrap(), false, false),
+            Some("If your team manages acme/app's analysis config in Qlty Cloud, run `qlty auth login` to use it.".to_string())
+        );
+    }
+
+    #[test]
+    fn test_no_login_hint_with_a_qlty_toml() {
+        assert_eq!(
+            login_hint(&repository("acme", "app").unwrap(), true, false),
+            None
+        );
+    }
+
+    #[test]
+    fn test_no_login_hint_with_qlty_token() {
+        assert_eq!(
+            login_hint(&repository("acme", "app").unwrap(), false, true),
+            None
+        );
+    }
+
+    #[test]
     fn test_no_saved_login() {
-        assert_eq!(answer(&repository("acme", "app").unwrap(), Ok(None)), None);
+        assert_eq!(
+            answer(&repository("acme", "app").unwrap(), Ok(SavedLogin::Missing)),
+            None
+        );
+    }
+
+    #[test]
+    fn test_no_credential_storage() {
+        assert_eq!(
+            answer(
+                &repository("acme", "app").unwrap(),
+                Ok(SavedLogin::NoStorage)
+            ),
+            None
+        );
     }
 
     #[test]
@@ -494,7 +546,7 @@ mod tests {
     fn test_unauthorized() {
         assert_eq!(
             interpret(status(401, "{}")),
-            Answer::Unavailable(LOGIN_REJECTED.to_string())
+            Answer::Unavailable(LOGIN_EXPIRED.to_string())
         );
     }
 
@@ -519,7 +571,7 @@ mod tests {
             .ok();
         assert_eq!(
             fetch(&repository("acme", "app").unwrap(), "qltyp_bad\ntoken"),
-            Answer::Unavailable(LOGIN_REJECTED.to_string())
+            Answer::Unavailable(LOGIN_EXPIRED.to_string())
         );
     }
 

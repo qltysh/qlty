@@ -2,6 +2,11 @@ use serde_json::Value;
 use std::process::{Command, Output};
 
 const PUBLIC_COMMANDS: &[&str] = &[
+    "auth",
+    "auth login",
+    "auth logout",
+    "auth signup",
+    "auth whoami",
     "cache",
     "cache clean",
     "cache dir",
@@ -42,7 +47,6 @@ const PUBLIC_COMMANDS: &[&str] = &[
 ];
 
 const HIDDEN_COMMANDS: &[&str] = &[
-    "auth",
     "build",
     "cli-reference",
     "githooks",

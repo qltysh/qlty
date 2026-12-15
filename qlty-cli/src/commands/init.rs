@@ -258,10 +258,7 @@ impl Init {
     }
 
     fn qlty_with_local_config(&self, args: &[&str]) -> Result<duct::Expression> {
-        Ok(without_connected_mode(cmd(
-            self.current_exe()?,
-            args.iter().copied(),
-        )))
+        Ok(cmd(self.current_exe()?, with_local_config(args)))
     }
 
     fn binary_name(&self) -> Result<String> {
@@ -314,25 +311,20 @@ impl Init {
 }
 
 // These runs use the qlty.toml init just wrote, not the project's Qlty Cloud config.
-fn without_connected_mode(expression: duct::Expression) -> duct::Expression {
-    expression.env_remove(crate::connected_mode::GATE_ENV_VAR)
+fn with_local_config<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    args.iter().copied().chain(["--no-cloud-config"]).collect()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
 
     #[test]
     fn test_child_runs_without_connected_mode() {
-        let output = without_connected_mode(cmd!(
-            "sh",
-            "-c",
-            "printf %s \"${QLTY_CONNECTED_MODE-unset}\""
-        ))
-        .env(crate::connected_mode::GATE_ENV_VAR, "1")
-        .read()
-        .unwrap();
-
-        assert_eq!(output, "unset");
+        let args = [vec!["qlty"], with_local_config(&["install"])].concat();
+        assert!(!Arguments::try_parse_from(args)
+            .unwrap()
+            .uses_connected_mode());
     }
 }

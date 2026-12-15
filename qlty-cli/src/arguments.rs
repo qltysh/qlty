@@ -19,12 +19,20 @@ pub struct Arguments {
     /// Do not check for updates
     #[clap(long, global = true)]
     pub no_upgrade_check: bool,
+
+    /// Use .qlty/qlty.toml instead of the project's analysis config from Qlty Cloud
+    #[clap(
+        long,
+        global = true,
+        env = "QLTY_NO_CLOUD_CONFIG",
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
+    pub no_cloud_config: bool,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     /// Manage authentication
-    #[command(hide = true)]
     Auth(auth::Arguments),
 
     /// Run an analysis build
@@ -120,6 +128,10 @@ pub enum Commands {
 impl Arguments {
     // Only commands that run or show what Qlty Cloud analyzes use its config; the rest read .qlty/qlty.toml.
     pub fn uses_connected_mode(&self) -> bool {
+        if self.no_cloud_config {
+            return false;
+        }
+
         matches!(
             &self.command,
             Some(
@@ -266,6 +278,7 @@ pub fn is_subcommand(subcommand: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
 
     fn uses_connected_mode(args: &[&str]) -> bool {
         Arguments::try_parse_from(args)
@@ -311,6 +324,35 @@ mod tests {
     #[test]
     fn test_sources_fetch_uses_connected_mode() {
         assert!(uses_connected_mode(&["qlty", "sources", "fetch"]));
+    }
+
+    #[test]
+    fn test_no_cloud_config_turns_off_connected_mode() {
+        assert!(!uses_connected_mode(&[
+            "qlty",
+            "check",
+            "--no-cloud-config"
+        ]));
+    }
+
+    #[test]
+    fn test_no_cloud_config_before_the_command_turns_off_connected_mode() {
+        assert!(!uses_connected_mode(&[
+            "qlty",
+            "--no-cloud-config",
+            "check"
+        ]));
+    }
+
+    #[test]
+    fn test_no_cloud_config_reads_its_environment_variable() {
+        assert_eq!(
+            Arguments::command()
+                .get_arguments()
+                .find(|arg| arg.get_id() == "no_cloud_config")
+                .and_then(|arg| arg.get_env()),
+            Some(std::ffi::OsStr::new("QLTY_NO_CLOUD_CONFIG"))
+        );
     }
 
     #[test]
