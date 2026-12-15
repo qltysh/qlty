@@ -65,6 +65,9 @@ pub fn run_command_line() {
 
     let result = arguments.execute();
     debug!("Command result: {:?}", result);
+    if result.is_ok() && arguments.writes_or_checks_local_config() {
+        connected_mode::print_local_file_unused_note();
+    }
     handle_result(&telemetry, &command, result);
 }
 

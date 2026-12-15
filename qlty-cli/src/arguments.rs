@@ -153,6 +153,27 @@ impl Arguments {
         )
     }
 
+    pub fn writes_or_checks_local_config(&self) -> bool {
+        if self.no_cloud_config {
+            return false;
+        }
+
+        matches!(
+            &self.command,
+            Some(
+                Commands::Init(_)
+                    | Commands::Config(config::Arguments {
+                        command: config::Commands::Validate(_) | config::Commands::Migrate(_),
+                    })
+                    | Commands::Plugins(plugins::Arguments {
+                        command: plugins::Commands::Enable(_)
+                            | plugins::Commands::Disable(_)
+                            | plugins::Commands::Upgrade(_),
+                    })
+            )
+        )
+    }
+
     pub fn execute(&self) -> Result<CommandSuccess, CommandError> {
         if self.command.is_none() {
             self.print_default_output();
@@ -284,6 +305,49 @@ mod tests {
         Arguments::try_parse_from(args)
             .unwrap()
             .uses_connected_mode()
+    }
+
+    fn writes_or_checks_local_config(args: &[&str]) -> bool {
+        Arguments::try_parse_from(args)
+            .unwrap()
+            .writes_or_checks_local_config()
+    }
+
+    #[test]
+    fn test_local_config_commands() {
+        assert!(writes_or_checks_local_config(&["qlty", "init"]));
+        assert!(writes_or_checks_local_config(&[
+            "qlty", "config", "validate"
+        ]));
+        assert!(writes_or_checks_local_config(&[
+            "qlty", "config", "migrate"
+        ]));
+        assert!(writes_or_checks_local_config(&[
+            "qlty", "plugins", "enable", "eslint"
+        ]));
+        assert!(writes_or_checks_local_config(&[
+            "qlty", "plugins", "disable", "eslint"
+        ]));
+        assert!(writes_or_checks_local_config(&[
+            "qlty", "plugins", "upgrade", "eslint"
+        ]));
+    }
+
+    #[test]
+    fn test_analysis_commands_do_not_write_or_check_local_config() {
+        assert!(!writes_or_checks_local_config(&["qlty", "check"]));
+        assert!(!writes_or_checks_local_config(&["qlty", "plugins", "list"]));
+    }
+
+    #[test]
+    fn test_no_cloud_config_skips_the_local_config_note() {
+        assert!(!writes_or_checks_local_config(&[
+            "qlty",
+            "plugins",
+            "enable",
+            "eslint",
+            "--no-cloud-config"
+        ]));
     }
 
     #[test]
