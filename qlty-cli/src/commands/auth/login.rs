@@ -63,7 +63,7 @@ fn piped_token(mut input: impl BufRead) -> Result<String> {
 
 fn checked_token(token: &str) -> Result<&str, CommandError> {
     let token = token.trim();
-    if !token.starts_with("qltyp_") || token.len() < 32 {
+    if !token.starts_with("qltp_") || token.len() < 32 {
         return Err(CommandError::new("Token is invalid"));
     }
     Ok(token)
@@ -96,24 +96,32 @@ mod tests {
         assert_eq!(logins.get(), 1);
     }
 
+    fn fake_token(prefix: &str) -> String {
+        format!("{prefix}{}", "x".repeat(40))
+    }
+
     #[test]
     fn reads_first_line_of_piped_token() {
+        let input = format!("{}\nnext\n", fake_token("qltp_"));
         assert_eq!(
-            piped_token("qltyp_0123456789abcdefghijklmnop\nnext\n".as_bytes()).unwrap(),
-            "qltyp_0123456789abcdefghijklmnop\n"
+            piped_token(input.as_bytes()).unwrap(),
+            format!("{}\n", fake_token("qltp_"))
         );
     }
 
     #[test]
     fn checked_token_trims_line_endings() {
-        assert_eq!(
-            checked_token("qltyp_0123456789abcdefghijklmnop\r\n").unwrap(),
-            "qltyp_0123456789abcdefghijklmnop"
-        );
+        let input = format!("{}\r\n", fake_token("qltp_"));
+        assert_eq!(checked_token(&input).unwrap(), fake_token("qltp_"));
     }
 
     #[test]
     fn checked_token_rejects_short_token_padded_with_whitespace() {
-        assert!(checked_token("qltyp_0123456789          \n").is_err());
+        assert!(checked_token("qltp_xxxxxxxx          \n").is_err());
+    }
+
+    #[test]
+    fn checked_token_rejects_token_without_qltp_prefix() {
+        assert!(checked_token(&fake_token("qltcp_")).is_err());
     }
 }
