@@ -25,7 +25,9 @@ permissions:
 # Pushes to main run one at a time, so a release picks its version after the release before it is tagged. A new push
 # replaces one still waiting, and the plan job of the newer run picks up a labeled merge from the replaced one. A re-run
 # gets a group of its own, so it neither replaces a waiting push nor is replaced by one.
-# Releases started by hand queue in a group of their own, because nothing would pick up one that a push replaced.
+# Releases started by hand queue in a group of their own, because nothing would pick up one that a push replaced. One can
+# still run beside a push run and pick the same version. Only one run can tag that version or publish it: the other
+# fails, or at the same commit goes on with the release already published.
 concurrency:
   group: ${{ github.run_attempt == '1' && (github.event_name == 'push' && format('{0}-main', github.workflow) || inputs.release && format('{0}-release-by-hand', github.workflow)) || format('{0}-{1}', github.workflow, github.run_id) }}
   cancel-in-progress: false

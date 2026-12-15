@@ -41,6 +41,8 @@ export interface IssueEvent {
 type Api = (path: string, paginate: boolean) => unknown;
 type Sleep = (ms: number) => Promise<unknown>;
 
+export class NotFoundError extends Error {}
+
 export class Git implements History {
   readonly cwd: string | undefined;
 
@@ -129,14 +131,18 @@ export class GitHub {
     return new GitHub({ repository, api: ghApi, sleep: delay });
   }
 
-  /** responses maps an API path to the bodies gh prints for it, one per call, repeating the last. */
+  /** responses maps an API path to the bodies gh prints for it, one per call, repeating the last, and throws a body that's an Error. */
   static createNull(responses: Record<string, unknown[]> = {}): GitHub {
     const remaining = new Map(
       Object.entries(responses).map(([path, bodies]) => [path, [...bodies]]),
     );
     const api: Api = (path) => {
       const bodies = remaining.get(path) ?? [[]];
-      return bodies.length > 1 ? bodies.shift() : bodies[0];
+      const body = bodies.length > 1 ? bodies.shift() : bodies[0];
+      if (body instanceof Error) {
+        throw body;
+      }
+      return body;
     };
     return new GitHub({ repository: "owner/repo", api, sleep: async () => {} });
   }
@@ -174,10 +180,18 @@ export class GitHub {
 
   /** The user's role in the repository, such as admin, maintain or write, or a custom role's name. */
   role(login: string): string | null {
-    const body = this.#api(
-      `repos/${this.repository}/collaborators/${encodeURIComponent(login)}/permission`,
-      false,
-    ) as { role_name?: string };
+    let body: { role_name?: string };
+    try {
+      body = this.#api(
+        `repos/${this.repository}/collaborators/${encodeURIComponent(login)}/permission`,
+        false,
+      ) as { role_name?: string };
+    } catch (error) {
+      if (error instanceof NotFoundError) {
+        return null;
+      }
+      throw error;
+    }
     return body.role_name || null;
   }
 
@@ -192,12 +206,32 @@ export class GitHub {
 
 function ghApi(path: string, paginate: boolean): unknown {
   const args = ["api", path, ...(paginate ? ["--paginate", "--slurp"] : [])];
-  return JSON.parse(
-    execFileSync("gh", args, {
+  let stdout: string;
+  try {
+    stdout = execFileSync("gh", args, {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],
-    }),
-  );
+    });
+  } catch (error) {
+    if (isNotFound(error)) {
+      throw new NotFoundError(`${path} was not found`);
+    }
+    throw error;
+  }
+  return JSON.parse(stdout);
+}
+
+// gh prints the error response on stdout, such as {"message":"x is not a user","status":"404"}.
+function isNotFound(error: unknown): boolean {
+  const stdout = (error as { stdout?: unknown }).stdout;
+  if (typeof stdout !== "string") {
+    return false;
+  }
+  try {
+    return (JSON.parse(stdout) as { status?: unknown }).status === "404";
+  } catch {
+    return false;
+  }
 }
 
 class RefusedReleaseError extends Error {}
@@ -367,7 +401,8 @@ export async function plan(
  * The version to release at sha, for a release a maintainer or admin started by hand.
  *
  * sha is main as it was when the run started. A re-run keeps the sha of the run it repeats, so it releases sha only if
- * main hasn't moved since, or finishes the release the run it repeats already tagged.
+ * main hasn't moved since, or finishes the release the run it repeats already tagged. A run that waited while a newer
+ * commit was released refuses, so it can't publish an older commit as a higher version.
  */
 export async function planManual(
   git: Git,
@@ -392,6 +427,13 @@ export async function planManual(
     checkTag(git, tagged, sha);
     log(`${tagged} is at ${sha}, so this run finishes that release`);
     return tagged.slice(1);
+  }
+
+  const [highest] = git.releaseTags();
+  if (highest !== undefined && !git.isAncestor(highest, sha)) {
+    throw new RefusedReleaseError(
+      `${sha} doesn't include ${highest}, so releasing it would leave out what ${highest} shipped. Start a new release from main`,
+    );
   }
 
   const head = rerun ? github.branchHead("main") : sha;

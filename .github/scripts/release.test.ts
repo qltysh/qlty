@@ -16,6 +16,7 @@ import {
   GitHub,
   type IssueEvent,
   labelAtMerge,
+  NotFoundError,
   nextVersion,
   plan,
   planManual,
@@ -29,6 +30,8 @@ const OLD_RELEASES = `## v0.680.0 (2026-12-09)
 `;
 
 const CHANGES = "## Changes";
+
+const NOTICE = "## Notice: Reinstall PHP\n\nRun `qlty install php` again.";
 
 function changelogText(...bullets: string[]): string {
   return ["# Changelog", "", CHANGES, "", ...bullets, "", OLD_RELEASES].join(
@@ -257,6 +260,10 @@ describe("with a repository", () => {
       ...LABELED,
       actor: { login: "writer" },
     };
+    const LABELED_BY_UNKNOWN = {
+      ...LABELED,
+      actor: { login: "renamed" },
+    };
     const OTHER_LABEL = {
       event: "labeled",
       label: { name: "bug" },
@@ -269,6 +276,9 @@ describe("with a repository", () => {
       ],
       "repos/owner/repo/collaborators/writer/permission": [
         { role_name: "write" },
+      ],
+      "repos/owner/repo/collaborators/renamed/permission": [
+        new NotFoundError("renamed is not a user"),
       ],
     };
     let labeled: string;
@@ -357,6 +367,14 @@ describe("with a repository", () => {
       const responses = {
         ...pulls(unlabeled, [pullRequest(3, unlabeled)]),
         ...events(3, [LABELED_BY_WRITER]),
+      };
+      assert.equal(await run(responses), null);
+    });
+
+    test("skips a label added by a login GitHub doesn't know", async () => {
+      const responses = {
+        ...pulls(unlabeled, [pullRequest(3, unlabeled)]),
+        ...events(3, [LABELED_BY_UNKNOWN]),
       };
       assert.equal(await run(responses), null);
     });
@@ -496,6 +514,26 @@ describe("with a repository", () => {
       await assert.rejects(run({}), /octocat's role is unknown/);
     });
 
+    test("fails when GitHub can't say the role", async () => {
+      const responses = {
+        "repos/owner/repo/collaborators/octocat/permission": [
+          new Error("HTTP 502"),
+        ],
+      };
+      await assert.rejects(run(responses), /HTTP 502/);
+    });
+
+    test("refuses a commit older than the last release", async () => {
+      const newer = repository.commit(
+        changelogText("- Add (#3)", "- Fix (#2)"),
+      );
+      repository.tag("v0.681.0", newer);
+      await assert.rejects(
+        run(role("maintain")),
+        /\w+ doesn't include v0\.681\.0, so releasing it would leave out what v0\.681\.0 shipped/,
+      );
+    });
+
     test("refuses when main is already released", async () => {
       repository.tag("v0.681.0", head);
       await assert.rejects(
@@ -564,6 +602,18 @@ describe("with a repository", () => {
       );
       repository.commit(changelogText("- Add (#3)", "- Fix (#2)"));
       assert.equal(notes(repository.git, "0.681.0"), "- Add (#3)\n- Fix (#2)");
+    });
+
+    test("notices added since the previous tag", () => {
+      repository.release("v0.681.0", changelogText("- Fix (#2)"));
+      repository.commit(changelogText("- Add (#3)", "- Fix (#2)", "", NOTICE));
+      assert.equal(notes(repository.git, "0.682.0"), `- Add (#3)\n\n${NOTICE}`);
+    });
+
+    test("notices already released", () => {
+      repository.release("v0.681.0", changelogText("- Fix (#2)", "", NOTICE));
+      repository.commit(changelogText("- Add (#3)", "- Fix (#2)", "", NOTICE));
+      assert.equal(notes(repository.git, "0.682.0"), "- Add (#3)");
     });
 
     test("re-run after tagging", () => {

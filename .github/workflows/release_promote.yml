@@ -12,6 +12,12 @@ on:
       version:
         required: true
         type: string
+      # A release that Build started by hand has the event workflow_dispatch here too, so the refuse-older checks key on
+      # this input, which only a call sets.
+      refuse_older:
+        description: "Refuse to move latest or the formula to an older version"
+        type: boolean
+        default: true
     secrets:
       QLTY_RELEASE_AWS_ROLE_ARN:
         required: true
@@ -99,7 +105,7 @@ jobs:
       # A release run started again after a newer release must not move latest back, and re-running its failed jobs
       # skips the resolve job, so the check is here. Running this workflow by hand is how to roll back, so it may.
       - name: Refuse to move latest to an older version
-        if: github.event_name != 'workflow_dispatch'
+        if: inputs.refuse_older
         env:
           RESOLVED_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
@@ -181,7 +187,7 @@ jobs:
           path: homebrew-tap
 
       - name: Refuse to move the formula to an older version
-        if: github.event_name != 'workflow_dispatch'
+        if: inputs.refuse_older
         working-directory: homebrew-tap
         env:
           RESOLVED_VERSION: ${{ needs.resolve.outputs.version }}

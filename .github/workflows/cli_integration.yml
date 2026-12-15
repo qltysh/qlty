@@ -31,6 +31,8 @@ jobs:
       - name: Checkout cloud
         uses: actions/checkout@v5.0.0
         with:
+          # A release build takes its version from the nearest vX.Y.Z tag
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Install Rust toolchain

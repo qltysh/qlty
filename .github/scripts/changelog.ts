@@ -167,9 +167,38 @@ function releaseSections(
   return sections;
 }
 
+/** Each notice section, from its heading to the next section, without the blank lines that end it. */
+function notices(changelog: string): string[] {
+  const sections: string[][] = [];
+  let current: string[] | null = null;
+  for (const line of splitLines(changelog)) {
+    if (line.startsWith("## ")) {
+      current = line.startsWith(NOTICE_PREFIX) ? [] : null;
+      if (current !== null) {
+        sections.push(current);
+      }
+    }
+    current?.push(line.trimEnd());
+  }
+  return sections.map((lines) => lines.join("\n").trimEnd());
+}
+
+/** The bullets added since the release before version, then the notices added since then. */
 export function notes(history: History, version: string, ref = "HEAD"): string {
   const [{ bullets }] = releaseSections(history, version, null, ref);
-  return bullets.length > 0 ? bullets.join("\n") : NO_CHANGES;
+  const target = tagVersion(`v${version}`);
+  const [previous] = history
+    .releaseTags()
+    .filter((tag) => compareVersions(tagVersion(tag), target) < 0);
+  const released = new Set(
+    previous === undefined ? [] : notices(history.changelogAt(previous)),
+  );
+  const added = notices(history.changelogAt(ref)).filter(
+    (notice) => !released.has(notice),
+  );
+  return [bullets.length > 0 ? bullets.join("\n") : NO_CHANGES, ...added].join(
+    "\n\n",
+  );
 }
 
 /** CHANGELOG.md at ref, released as version on the day of ref's commit. */
