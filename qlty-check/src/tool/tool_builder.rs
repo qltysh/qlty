@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use anyhow::{Context, Result};
 use qlty_config::{
     config::{PluginDef, Runtime},
@@ -17,34 +19,46 @@ use super::{
 #[derive(Debug, Clone, Copy)]
 pub struct ToolBuilder<'a> {
     config: &'a QltyConfig,
+    workspace_root: &'a Path,
     plugin_name: &'a str,
     plugin: &'a PluginDef,
+    toolchain_file_version: fn(&Path) -> Option<String>,
 }
 
 impl ToolBuilder<'_> {
     pub fn new<'a>(
         config: &'a QltyConfig,
+        workspace_root: &'a Path,
         plugin_name: &'a str,
         plugin: &'a PluginDef,
     ) -> ToolBuilder<'a> {
         ToolBuilder {
             config,
+            workspace_root,
             plugin_name,
             plugin,
+            toolchain_file_version: rust::project_toolchain_version,
         }
     }
 
+    // A pin in qlty.toml wins, then the project's Rust toolchain file, then Qlty's default.
+    fn runtime_version(&self, runtime: &Runtime) -> Result<String> {
+        if let Some(version) = self.config.runtimes.enabled.get(runtime) {
+            return Ok(version.clone());
+        }
+
+        if *runtime == Runtime::Rust {
+            if let Some(version) = (self.toolchain_file_version)(self.workspace_root) {
+                return Ok(version);
+            }
+        }
+
+        Self::latest_runtime_version(runtime)
+            .with_context(|| format!("Runtime not found: {}", runtime))
+    }
+
     fn build_runtime_tool(&self, runtime: &Runtime) -> Result<Box<dyn Tool>> {
-        let runtime_version = self
-            .config
-            .runtimes
-            .enabled
-            .get(runtime)
-            .cloned()
-            .unwrap_or(
-                Self::latest_runtime_version(runtime)
-                    .with_context(|| format!("Runtime not found: {}", runtime))?,
-            );
+        let runtime_version = self.runtime_version(runtime)?;
 
         let runtime = Self::runtime_tool(runtime.to_owned(), &runtime_version);
         let package = runtime.package_tool(self.plugin_name, self.plugin);
@@ -70,16 +84,7 @@ impl ToolBuilder<'_> {
             })?;
 
         let runtime = if let Some(runtime) = &self.plugin.runtime {
-            let runtime_version = self
-                .config
-                .runtimes
-                .enabled
-                .get(runtime)
-                .cloned()
-                .unwrap_or(
-                    Self::latest_runtime_version(runtime)
-                        .with_context(|| format!("Runtime not found: {}", runtime))?,
-                );
+            let runtime_version = self.runtime_version(runtime)?;
 
             Some(Self::release_runtime_tool(
                 runtime.to_owned(),
@@ -198,5 +203,72 @@ impl ToolBuilder<'_> {
             }),
             Runtime::Php => Box::new(php::Php::new(version)),
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn rust_plugin() -> PluginDef {
+        PluginDef {
+            runtime: Some(Runtime::Rust),
+            version: Some("1.82.0".to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn runtime_version(config: &QltyConfig, root: &Path) -> Option<String> {
+        let plugin = rust_plugin();
+        let builder = ToolBuilder {
+            toolchain_file_version: |root| {
+                rust::toolchain_file_version(root, |_| rust::ReleaseStatus::Published)
+            },
+            ..ToolBuilder::new(config, root, "clippy", &plugin)
+        };
+        builder.build_tool().unwrap().runtime().unwrap().version()
+    }
+
+    fn write_toolchain_file(root: &Path) {
+        std::fs::write(
+            root.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.85.1\"\n",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn toolchain_file_overrides_default() {
+        let dir = tempdir().unwrap();
+        write_toolchain_file(dir.path());
+        assert_eq!(
+            runtime_version(&QltyConfig::default(), dir.path()),
+            Some("1.85.1".to_string())
+        );
+    }
+
+    #[test]
+    fn qlty_toml_pin_overrides_toolchain_file() {
+        let dir = tempdir().unwrap();
+        write_toolchain_file(dir.path());
+        let mut config = QltyConfig::default();
+        config
+            .runtimes
+            .enabled
+            .insert(Runtime::Rust, "1.90.0".to_string());
+        assert_eq!(
+            runtime_version(&config, dir.path()),
+            Some("1.90.0".to_string())
+        );
+    }
+
+    #[test]
+    fn no_toolchain_file_uses_default() {
+        let dir = tempdir().unwrap();
+        assert_eq!(
+            runtime_version(&QltyConfig::default(), dir.path()),
+            ToolBuilder::latest_runtime_version(&Runtime::Rust)
+        );
     }
 }
