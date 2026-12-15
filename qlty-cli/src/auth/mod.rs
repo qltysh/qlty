@@ -1,6 +1,6 @@
 mod auth_flow;
 mod credentials;
-use anyhow::{anyhow, Error, Result};
+use anyhow::{anyhow, bail, Error, Result};
 use auth_flow::{launch_login_server, wait_for_login, AppState};
 use console::style;
 pub use credentials::{
@@ -17,6 +17,7 @@ const TOKEN_ENV_VAR: &str = "QLTY_TOKEN";
 pub const LOGIN_EXPIRED: &str =
     "Your Qlty Cloud login expired or was deleted. Run `qlty auth login` to log in again.";
 const NOT_LOGGED_IN: &str = "You aren't logged in to Qlty Cloud. Run `qlty auth login` to log in.";
+const NO_STORAGE: &str = "This machine has no credential storage for a Qlty Cloud login. Set QLTY_TOKEN to a token from https://qlty.sh/user/settings/cli instead.";
 const NO_BROWSER: &str = "Couldn't open a browser to log in. Create a token at https://qlty.sh/user/settings/cli and pipe it into `qlty auth login --token -` instead.";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
@@ -26,7 +27,7 @@ pub fn load_auth_token() -> Result<String> {
         return Ok(token);
     }
 
-    resolve_auth_token(saved_token(), validate_auth_token)
+    resolve_auth_token(saved_login(), validate_auth_token)
 }
 
 pub fn load_ai_fixes_token(settings: &mut Settings) {
@@ -60,17 +61,24 @@ pub fn login_via_browser() -> Result<String> {
     auth_via_browser().map(|token| token.trim().to_string())
 }
 
-pub fn saved_token() -> Result<Option<String>> {
-    saved_token_from(read_token())
+#[derive(Debug, PartialEq)]
+pub enum SavedLogin {
+    Token(String),
+    Missing,
+    NoStorage,
 }
 
-fn saved_token_from(read: Result<String>) -> Result<Option<String>> {
+pub fn saved_login() -> Result<SavedLogin> {
+    saved_login_from(read_token())
+}
+
+fn saved_login_from(read: Result<String>) -> Result<SavedLogin> {
     match read {
-        Ok(token) => Ok(Some(token.trim().to_string())),
-        Err(err) if is_missing_login(&err) => Ok(None),
+        Ok(token) => Ok(SavedLogin::Token(token.trim().to_string())),
+        Err(err) if is_missing_login(&err) => Ok(SavedLogin::Missing),
         Err(err) if is_storage_unavailable(&err) => {
-            debug!("No credential storage, so no saved login: {err:#}");
-            Ok(None)
+            debug!("No credential storage on this machine: {err:#}");
+            Ok(SavedLogin::NoStorage)
         }
         Err(err) => Err(err),
     }
@@ -87,10 +95,14 @@ fn token_from_env_value(value: Option<String>) -> Option<String> {
 }
 
 fn resolve_auth_token(
-    saved_token: Result<Option<String>>,
+    saved_login: Result<SavedLogin>,
     validate_token: impl Fn(&str) -> Result<()>,
 ) -> Result<String> {
-    let token = saved_token?.ok_or_else(|| anyhow!(NOT_LOGGED_IN))?;
+    let token = match saved_login? {
+        SavedLogin::Token(token) => token,
+        SavedLogin::Missing => bail!(NOT_LOGGED_IN),
+        SavedLogin::NoStorage => bail!(NO_STORAGE),
+    };
     match validate_token(&token) {
         Ok(()) => Ok(token),
         Err(err) if is_rejected_token(&err) => {
@@ -161,36 +173,36 @@ mod tests {
     use anyhow::{bail, Context};
 
     #[test]
-    fn saved_token_is_trimmed() {
+    fn saved_login_token_is_trimmed() {
         assert_eq!(
-            saved_token_from(Ok(" qltyp_saved\n".to_string())).unwrap(),
-            Some("qltyp_saved".to_string())
+            saved_login_from(Ok(" qltyp_saved\n".to_string())).unwrap(),
+            SavedLogin::Token("qltyp_saved".to_string())
         );
     }
 
     #[test]
-    fn no_saved_token_when_credential_is_missing() {
+    fn saved_login_is_missing_when_credential_is_missing() {
         let read: Result<String> =
             Err(keyring::Error::NoEntry).context("Failed to get access token");
-        assert_eq!(saved_token_from(read).unwrap(), None);
+        assert_eq!(saved_login_from(read).unwrap(), SavedLogin::Missing);
     }
 
     #[test]
-    fn no_saved_token_without_credential_storage() {
+    fn saved_login_has_no_storage_when_credential_storage_cannot_open() {
         let read: Result<String> = Err(credentials::StorageUnavailable(
             keyring::Error::PlatformFailure(std::io::Error::other("keyctl blocked").into()),
         )
         .into());
-        assert_eq!(saved_token_from(read).unwrap(), None);
+        assert_eq!(saved_login_from(read).unwrap(), SavedLogin::NoStorage);
     }
 
     #[test]
-    fn saved_token_errors_when_credential_storage_fails() {
+    fn saved_login_errors_when_credential_storage_fails() {
         let read: Result<String> = Err(keyring::Error::NoStorageAccess(
             std::io::Error::other("keychain locked").into(),
         ))
         .context("Failed to get access token");
-        assert!(saved_token_from(read).is_err());
+        assert!(saved_login_from(read).is_err());
     }
 
     fn unauthorized() -> Error {
@@ -199,26 +211,34 @@ mod tests {
 
     #[test]
     fn uses_saved_token_that_qlty_cloud_accepts() {
-        let result = resolve_auth_token(Ok(Some("qltyp_saved".to_string())), |_| Ok(()));
+        let result =
+            resolve_auth_token(Ok(SavedLogin::Token("qltyp_saved".to_string())), |_| Ok(()));
         assert_eq!(result.unwrap(), "qltyp_saved");
     }
 
     #[test]
     fn asks_to_log_in_without_saved_token() {
-        let result = resolve_auth_token(Ok(None), |_| Ok(()));
+        let result = resolve_auth_token(Ok(SavedLogin::Missing), |_| Ok(()));
         assert_eq!(result.unwrap_err().to_string(), NOT_LOGGED_IN);
     }
 
     #[test]
+    fn suggests_qlty_token_without_credential_storage() {
+        let result = resolve_auth_token(Ok(SavedLogin::NoStorage), |_| Ok(()));
+        assert_eq!(result.unwrap_err().to_string(), NO_STORAGE);
+    }
+
+    #[test]
     fn asks_to_log_in_again_when_saved_token_is_rejected() {
-        let result =
-            resolve_auth_token(Ok(Some("qltyp_saved".to_string())), |_| Err(unauthorized()));
+        let result = resolve_auth_token(Ok(SavedLogin::Token("qltyp_saved".to_string())), |_| {
+            Err(unauthorized())
+        });
         assert_eq!(result.unwrap_err().to_string(), LOGIN_EXPIRED);
     }
 
     #[test]
     fn keeps_saved_token_when_error_is_not_caused_by_token() {
-        let result = resolve_auth_token(Ok(Some("qltyp_saved".to_string())), |_| {
+        let result = resolve_auth_token(Ok(SavedLogin::Token("qltyp_saved".to_string())), |_| {
             bail!("relative URL without a base")
         });
         assert_eq!(

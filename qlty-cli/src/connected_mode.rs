@@ -8,7 +8,7 @@ use serde::Deserialize;
 use tracing::{debug, info, warn};
 use url::Url;
 
-use crate::auth::{env_token, saved_token, LOGIN_EXPIRED};
+use crate::auth::{env_token, saved_login, SavedLogin, LOGIN_EXPIRED};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const UNREACHABLE: &str = "Qlty Cloud couldn't be reached.";
@@ -31,14 +31,14 @@ fn cloud_config(workspace: &Workspace) -> Option<String> {
     let repository = origin_repository(workspace)?;
     let has_qlty_toml = matches!(workspace.config_exists(), Ok(true));
 
-    let Some(answer) = answer(&repository, saved_token()) else {
+    let login = saved_login();
+    if matches!(login, Ok(SavedLogin::Missing)) {
         if let Some(hint) = login_hint(&repository, has_qlty_toml, env_token().is_some()) {
             CLOSING_NOTE.set(hint).ok();
         }
-        return None;
-    };
+    }
 
-    match answer {
+    match answer(&repository, login)? {
         Answer::Config { toml, settings_url } => {
             info!("Using the analysis config from Qlty Cloud for {repository}");
             eprintln!(
@@ -88,9 +88,10 @@ fn unavailable_message(repository: &GitHubRepository, reason: &str, has_qlty_tom
     }
 }
 
-fn answer(repository: &GitHubRepository, saved_token: Result<Option<String>>) -> Option<Answer> {
-    match saved_token {
-        Ok(token) => token.map(|token| fetch(repository, &token)),
+fn answer(repository: &GitHubRepository, saved_login: Result<SavedLogin>) -> Option<Answer> {
+    match saved_login {
+        Ok(SavedLogin::Token(token)) => Some(fetch(repository, &token)),
+        Ok(SavedLogin::Missing | SavedLogin::NoStorage) => None,
         Err(err) => {
             debug!("The saved login couldn't be read: {err:#}");
             Some(Answer::Unavailable(LOGIN_UNREADABLE.to_string()))
@@ -436,7 +437,21 @@ mod tests {
 
     #[test]
     fn test_no_saved_login() {
-        assert_eq!(answer(&repository("acme", "app").unwrap(), Ok(None)), None);
+        assert_eq!(
+            answer(&repository("acme", "app").unwrap(), Ok(SavedLogin::Missing)),
+            None
+        );
+    }
+
+    #[test]
+    fn test_no_credential_storage() {
+        assert_eq!(
+            answer(
+                &repository("acme", "app").unwrap(),
+                Ok(SavedLogin::NoStorage)
+            ),
+            None
+        );
     }
 
     #[test]
