@@ -73,7 +73,7 @@ To release, a maintainer or admin adds the `release` label to a pull request bef
 
 To release `main` without merging a pull request, a maintainer or admin runs the Build workflow on `main` with the `release` option checked. It publishes `main` as it is when the run starts, the same way a labeled merge does. A run that fails before tagging can be re-run only while `main` hasn't moved; after that, start a new run.
 
-To roll back, cancel any Build run that's still releasing, then run the Promote a Release workflow with the previous version. `latest` stays there until the next release.
+To roll back, a maintainer or admin cancels any Build run that's still releasing, then runs the Promote a Release workflow with the previous version. `latest` stays there until the next release.
 
 ### CLI Test Fixtures
 
