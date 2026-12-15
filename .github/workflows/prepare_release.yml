@@ -16,13 +16,25 @@ on:
         description: "The full version to release (first choose 'version' from the 'increment' dropdown)"
         required: false
         type: string
+      merge:
+        description: "Merge the release pull request once its checks pass. Uncheck to review the changelog and merge it yourself."
+        type: boolean
+        default: true
 permissions:
   contents: write
   pull-requests: write
+# A second run waits for the first to merge, then prepares the version after it
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 jobs:
   prepare-release:
     runs-on: ubuntu-latest
     environment: qlty-releases
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      pull-request: ${{ steps.pull-request.outputs.pull-request-number }}
+      head-sha: ${{ steps.pull-request.outputs.pull-request-head-sha }}
     steps:
       - uses: actions/create-github-app-token@v2.2.0
         id: app-token
@@ -44,6 +56,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5.0.0
         with:
+          # The branch as it is now, because a run that waited would otherwise check out the commit before the last release
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
           persist-credentials: false
       - name: Install cargo-release
@@ -84,6 +98,8 @@ jobs:
             --permission-mode default
             --allowedTools "Read,Grep,Glob,Edit(CHANGELOG.md),Write(CHANGELOG.md),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh release list:*)"
       - name: Validate drafted changes
+        env:
+          MERGE: ${{ inputs.merge }}
         run: |
           VERSION="${{ steps.version.outputs.version }}"
 
@@ -113,14 +129,21 @@ jobs:
           {
             echo "Automated PR for release ${VERSION}."
             echo
-            echo "Review (and edit, if needed) the changelog entry below, then"
-            echo "merge this pull request to publish the release."
+            if [ "$MERGE" = true ]; then
+              echo "This pull request merges itself once its checks pass, which publishes"
+              echo "the release and moves \`latest\` to it. To stop it, close this pull request."
+              echo "If you push a commit here, it no longer merges itself."
+            else
+              echo "Review (and edit, if needed) the changelog entry below, then merge this"
+              echo "pull request to publish the release and move \`latest\` to it."
+            fi
             echo
             echo "## Draft release notes"
             echo
             cat "$RUNNER_TEMP/changelog_entry.txt"
           } > "$RUNNER_TEMP/pr_body.md"
       - name: Commit changes
+        id: pull-request
         uses: peter-evans/create-pull-request@v7.0.8
         with:
           token: ${{ steps.app-token.outputs.token }}
@@ -129,3 +152,77 @@ jobs:
           branch: release-${{ steps.version.outputs.version }}
           sign-commits: true
           commit-message: Release ${{ steps.version.outputs.version }}
+  merge:
+    name: Merge the release pull request
+    needs: prepare-release
+    if: inputs.merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: qlty-releases
+    permissions:
+      checks: read
+      contents: read
+      statuses: read
+    env:
+      HEAD_SHA: ${{ needs.prepare-release.outputs.head-sha }}
+      PULL_REQUEST: ${{ needs.prepare-release.outputs.pull-request }}
+    steps:
+      # The app can merge past the review rule and most required checks, so nothing but this step holds the merge back.
+      # It waits for every check on the commit, because the unit tests aren't a required check, and for each required
+      # check to be reported, because some start later than others.
+      - name: Wait for the checks to pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/rules/branches/${GITHUB_REF_NAME}" \
+            --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' > required.txt
+          test -s required.txt
+
+          while true; do
+            if gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs?per_page=100" \
+              --jq '.check_runs[] | [if .status != "completed" then "pending" elif .conclusion == "success" or .conclusion == "neutral" or .conclusion == "skipped" then "pass" else "fail" end, .name] | @tsv' > checks.tsv \
+              && gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/status?per_page=100" \
+                --jq '.statuses[] | [if .state == "pending" then "pending" elif .state == "success" then "pass" else "fail" end, .context] | @tsv' >> checks.tsv; then
+              if grep '^fail' checks.tsv; then
+                echo "::error::A check failed on #${PULL_REQUEST}. Re-run it and then this job, or merge the pull request by hand."
+                exit 1
+              fi
+
+              cut -f2 checks.tsv > reported.txt
+              MISSING="$(grep -vxFf reported.txt required.txt || true)"
+              PENDING="$(grep '^pending' checks.tsv | cut -f2 || true)"
+              if [ -z "$MISSING" ] && [ -z "$PENDING" ]; then
+                echo "Every check passed"
+                break
+              fi
+              echo "Waiting for: $(printf '%s\n%s\n' "$MISSING" "$PENDING" | sed '/^$/d' | paste -sd, -)"
+            fi
+            sleep 30
+          done
+
+      - uses: actions/create-github-app-token@v2.2.0
+        id: app-token
+        with:
+          app-id: ${{ vars.QLTY_APP_ID }}
+          private-key: ${{ secrets.QLTY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: qlty
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Check the token reaches one repository
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: test "$(gh api /installation/repositories --jq .total_count)" = 1
+
+      # Nobody reviews this merge, so it names the commit this workflow made. GitHub refuses it if anyone has pushed to
+      # the branch since. build.yml starts the release on a commit by the app whose message starts with "Release ".
+      - name: Merge
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${PULL_REQUEST}/merge" \
+            -f merge_method=squash \
+            -f sha="$HEAD_SHA" \
+            -f commit_title="Release ${VERSION} (#${PULL_REQUEST})"
