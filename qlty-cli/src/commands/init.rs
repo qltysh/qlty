@@ -239,14 +239,8 @@ impl Init {
         );
         println!();
 
-        cmd!(
-            self.current_exe()?,
-            "check",
-            "--sample",
-            "5",
-            "--no-formatters"
-        )
-        .run()?;
+        self.qlty_with_local_config(&["check", "--sample", "5", "--no-formatters"])?
+            .run()?;
         Ok(())
     }
 
@@ -259,8 +253,15 @@ impl Init {
         );
         println!();
 
-        cmd!(self.current_exe()?, "install").run()?;
+        self.qlty_with_local_config(&["install"])?.run()?;
         Ok(())
+    }
+
+    fn qlty_with_local_config(&self, args: &[&str]) -> Result<duct::Expression> {
+        Ok(without_connected_mode(cmd(
+            self.current_exe()?,
+            args.iter().copied(),
+        )))
     }
 
     fn binary_name(&self) -> Result<String> {
@@ -309,5 +310,29 @@ impl Init {
             .default(true)
             .show_default(true)
             .interact()?)
+    }
+}
+
+// These runs use the qlty.toml init just wrote, not the project's Qlty Cloud config.
+fn without_connected_mode(expression: duct::Expression) -> duct::Expression {
+    expression.env_remove(crate::connected_mode::GATE_ENV_VAR)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_child_runs_without_connected_mode() {
+        let output = without_connected_mode(cmd!(
+            "sh",
+            "-c",
+            "printf %s \"${QLTY_CONNECTED_MODE-unset}\""
+        ))
+        .env(crate::connected_mode::GATE_ENV_VAR, "1")
+        .read()
+        .unwrap();
+
+        assert_eq!(output, "unset");
     }
 }

@@ -10,7 +10,7 @@ use url::Url;
 
 use crate::auth::saved_token;
 
-const GATE_ENV_VAR: &str = "QLTY_CONNECTED_MODE";
+pub const GATE_ENV_VAR: &str = "QLTY_CONNECTED_MODE";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const UNREACHABLE: &str = "Qlty Cloud couldn't be reached.";
 const LOGIN_REJECTED: &str = "Your Qlty Cloud login expired or was deleted.";

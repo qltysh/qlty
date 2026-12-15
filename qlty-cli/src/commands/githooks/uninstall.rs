@@ -13,7 +13,7 @@ pub struct Uninstall {}
 
 impl Uninstall {
     pub fn execute(&self, _args: &Arguments) -> Result<CommandSuccess, CommandError> {
-        Workspace::require_qlty_toml()?;
+        Workspace::require_initialized()?;
 
         #[cfg(unix)]
         {

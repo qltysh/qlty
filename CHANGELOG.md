@@ -4,8 +4,18 @@
 
 <!-- Add a bullet at the top for each change users can see, as CONTRIBUTING.md describes. A release publishes the bullets added since the last release, so leave released bullets as they are. The notes of every release are at https://github.com/qltysh/qlty/releases. -->
 
-- Use the Qlty Cloud config in a repository with no `.qlty/qlty.toml` when the hidden connected mode is on (#3096)
-- Add a hidden connected mode that runs `qlty check` and other commands with the project's analysis config from Qlty Cloud (#3095)
+## v0.681.0 (2026-12-14)
+
+### New
+
+- Use the project's Qlty Cloud analysis config in `qlty check`, `qlty fmt` and other analysis commands when `QLTY_CONNECTED_MODE=1` is set after `qlty auth login`, including in repositories without a `.qlty/qlty.toml` (#3095, #3096, #3097)
+
+### Improved
+
+- Write `.qlty/.gitignore` when `qlty init --dry-run` or an interrupted `qlty init` creates `.qlty/`, keeping its caches out of `git status` (#3096)
+
+### Fixed
+
 - Download a dated Rust nightly or beta pinned under `[runtimes.enabled]`, such as `rust = "nightly-2026-11-01"`, from its date directory on static.rust-lang.org. The install failed with a 404 before (#3080)
 
 ## v0.680.0 (2026-12-09)
