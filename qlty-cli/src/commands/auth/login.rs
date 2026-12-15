@@ -1,4 +1,4 @@
-use crate::auth::{env_token, login_via_browser, store_auth_token};
+use crate::auth::{env_token, login_via_browser, store_checked_token};
 use crate::{Arguments, CommandError, CommandSuccess};
 use anyhow::{Context, Result};
 use clap::Args;
@@ -33,7 +33,7 @@ impl Login {
                 };
             }
 
-            store_auth_token(checked_token(&token)?)?;
+            store_checked_token(&token)?;
             eprintln!("{}", style("Token saved successfully.").green());
             return CommandSuccess::ok();
         }
@@ -58,14 +58,6 @@ fn piped_token(mut input: impl BufRead) -> Result<String> {
     input
         .read_line(&mut token)
         .context("Couldn't read the token from standard input")?;
-    Ok(token)
-}
-
-fn checked_token(token: &str) -> Result<&str, CommandError> {
-    let token = token.trim();
-    if !token.starts_with("qltyp_") || token.len() < 32 {
-        return Err(CommandError::new("Token is invalid"));
-    }
     Ok(token)
 }
 
@@ -99,21 +91,8 @@ mod tests {
     #[test]
     fn reads_first_line_of_piped_token() {
         assert_eq!(
-            piped_token("qltyp_0123456789abcdefghijklmnop\nnext\n".as_bytes()).unwrap(),
-            "qltyp_0123456789abcdefghijklmnop\n"
+            piped_token("qltp_new\nnext\n".as_bytes()).unwrap(),
+            "qltp_new\n"
         );
-    }
-
-    #[test]
-    fn checked_token_trims_line_endings() {
-        assert_eq!(
-            checked_token("qltyp_0123456789abcdefghijklmnop\r\n").unwrap(),
-            "qltyp_0123456789abcdefghijklmnop"
-        );
-    }
-
-    #[test]
-    fn checked_token_rejects_short_token_padded_with_whitespace() {
-        assert!(checked_token("qltyp_0123456789          \n").is_err());
     }
 }
