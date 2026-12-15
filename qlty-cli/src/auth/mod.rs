@@ -3,11 +3,8 @@ mod credentials;
 use anyhow::{anyhow, bail, Error, Result};
 use auth_flow::{launch_login_server, wait_for_login, AppState};
 use console::style;
-pub use credentials::{
-    delete_token as clear_auth_token, is_missing as is_missing_login,
-    write_token as store_auth_token,
-};
-use credentials::{is_unavailable as is_storage_unavailable, read_token};
+pub use credentials::{delete_token as clear_auth_token, is_missing as is_missing_login};
+use credentials::{is_unavailable as is_storage_unavailable, read_token, write_token};
 use qlty_check::Settings;
 use qlty_cloud::InvalidTokenCharacterError;
 use std::{env, io::IsTerminal as _, thread, time::Duration};
@@ -17,6 +14,7 @@ const TOKEN_ENV_VAR: &str = "QLTY_TOKEN";
 pub const LOGIN_EXPIRED: &str =
     "Your Qlty Cloud login expired or was deleted. Run `qlty auth login` to log in again.";
 const NOT_LOGGED_IN: &str = "You aren't logged in to Qlty Cloud. Run `qlty auth login` to log in.";
+const TOKEN_REJECTED: &str = "Qlty Cloud rejected this token. Create one at https://qlty.sh/user/settings/cli and try again.";
 const NO_STORAGE: &str = "This machine has no credential storage for a Qlty Cloud login. Set QLTY_TOKEN to a token from https://qlty.sh/user/settings/cli instead.";
 const NO_BROWSER: &str = "Couldn't open a browser to log in. Create a token at https://qlty.sh/user/settings/cli and pipe it into `qlty auth login --token -` instead.";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -111,6 +109,25 @@ fn resolve_auth_token(
         }
         Err(err) => Err(err
             .context("Couldn't reach Qlty Cloud to check your login. Your login is still saved.")),
+    }
+}
+
+pub fn store_checked_token(token: &str) -> Result<()> {
+    check_and_store_token(token, validate_auth_token, write_token)
+}
+
+fn check_and_store_token(
+    token: &str,
+    validate_token: impl Fn(&str) -> Result<()>,
+    store_token: impl Fn(&str) -> Result<()>,
+) -> Result<()> {
+    let token = token.trim();
+    match validate_token(token) {
+        Ok(()) => store_token(token),
+        Err(err) if is_rejected_token(&err) => bail!(TOKEN_REJECTED),
+        Err(err) => {
+            Err(err.context("Couldn't reach Qlty Cloud to check the token, so it wasn't saved"))
+        }
     }
 }
 
@@ -245,6 +262,69 @@ mod tests {
             result.unwrap_err().to_string(),
             "Couldn't reach Qlty Cloud to check your login. Your login is still saved."
         );
+    }
+
+    #[test]
+    fn stores_trimmed_token_that_qlty_cloud_accepts() {
+        let stored = std::cell::RefCell::new(Vec::new());
+        check_and_store_token(
+            " qltp_new\n",
+            |_| Ok(()),
+            |token| {
+                stored.borrow_mut().push(token.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(stored.into_inner(), vec!["qltp_new".to_string()]);
+    }
+
+    #[test]
+    fn checks_the_trimmed_token_with_qlty_cloud() {
+        let checked = std::cell::RefCell::new(Vec::new());
+        check_and_store_token(
+            " qltp_new\n",
+            |token| {
+                checked.borrow_mut().push(token.to_string());
+                Ok(())
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(checked.into_inner(), vec!["qltp_new".to_string()]);
+    }
+
+    #[test]
+    fn refuses_token_that_qlty_cloud_rejects() {
+        let stored = std::cell::RefCell::new(Vec::new());
+        let result = check_and_store_token(
+            "qltp_bad",
+            |_| Err(unauthorized()),
+            |token| {
+                stored.borrow_mut().push(token.to_string());
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap_err().to_string(), TOKEN_REJECTED);
+        assert!(stored.into_inner().is_empty());
+    }
+
+    #[test]
+    fn saves_nothing_when_qlty_cloud_cannot_be_reached() {
+        let stored = std::cell::RefCell::new(Vec::new());
+        let result = check_and_store_token(
+            "qltp_new",
+            |_| bail!("connection refused"),
+            |token| {
+                stored.borrow_mut().push(token.to_string());
+                Ok(())
+            },
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Couldn't reach Qlty Cloud to check the token, so it wasn't saved"
+        );
+        assert!(stored.into_inner().is_empty());
     }
 
     fn no_browser(_: &str) -> std::io::Result<()> {
