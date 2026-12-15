@@ -23,6 +23,6 @@
   "dependencies": {
     "node-fetch": "3.3.2",
     "semver": "^7.7.1",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   }
 }
