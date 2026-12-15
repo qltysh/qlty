@@ -21,7 +21,6 @@ import {
 } from "./changelog.ts";
 
 const RELEASE_LABEL = "release";
-const RELEASE_ROLES = ["admin", "maintain"];
 const PULL_REQUEST_ATTEMPTS = 5;
 const PULL_REQUEST_RETRY_MS = 5000;
 
@@ -38,8 +37,16 @@ export interface IssueEvent {
   created_at?: string;
 }
 
+/** A user's role in the repository, such as write or a custom role's name, and whether it includes maintain. */
+interface Access {
+  role: string;
+  canMaintain: boolean;
+}
+
 type Api = (path: string, paginate: boolean) => unknown;
 type Sleep = (ms: number) => Promise<unknown>;
+
+const NO_ACCESS: Access = { role: "unknown", canMaintain: false };
 
 export class NotFoundError extends Error {}
 
@@ -178,21 +185,27 @@ export class GitHub {
     return pages.flat();
   }
 
-  /** The user's role in the repository, such as admin, maintain or write, or a custom role's name. */
-  role(login: string): string | null {
-    let body: { role_name?: string };
+  /** Admins have the maintain permission too, and so does a custom role built on maintain, which has its own name. */
+  access(login: string): Access {
+    let body: {
+      role_name?: string;
+      user?: { permissions?: { maintain?: boolean } } | null;
+    };
     try {
       body = this.#api(
         `repos/${this.repository}/collaborators/${encodeURIComponent(login)}/permission`,
         false,
-      ) as { role_name?: string };
+      ) as typeof body;
     } catch (error) {
       if (error instanceof NotFoundError) {
-        return null;
+        return NO_ACCESS;
       }
       throw error;
     }
-    return body.role_name || null;
+    return {
+      role: body.role_name || NO_ACCESS.role,
+      canMaintain: body.user?.permissions?.maintain === true,
+    };
   }
 
   branchHead(branch: string): string | null {
@@ -276,10 +289,6 @@ export function labelAtMerge(
   return added;
 }
 
-function canRelease(role: string | null): boolean {
-  return role !== null && RELEASE_ROLES.includes(role);
-}
-
 /**
  * The first pull request merged after since, up to sha, that had the release label when it merged. The label counts
  * only when a maintainer or admin added it, so the people who can release with a label are those who can by hand.
@@ -303,12 +312,13 @@ async function labeledMerge(
     }
 
     const login = added.actor?.login;
-    const role = login === undefined ? null : github.role(login);
-    if (canRelease(role)) {
+    const { role, canMaintain } =
+      login === undefined ? NO_ACCESS : github.access(login);
+    if (canMaintain) {
       return pull;
     }
     log(
-      `#${pull.number} had the ${RELEASE_LABEL} label, but ${login ?? "an unknown user"} added it and their role is ${role ?? "unknown"}, so it doesn't count`,
+      `#${pull.number} had the ${RELEASE_LABEL} label, but ${login ?? "an unknown user"} added it and their role is ${role}, so it doesn't count`,
     );
   }
   return null;
@@ -410,10 +420,10 @@ export async function planManual(
   { sha, actor, rerun }: { sha: string; actor: string; rerun: boolean },
   log: (message: string) => void = console.error,
 ): Promise<string> {
-  const role = github.role(actor);
-  if (!canRelease(role)) {
+  const { role, canMaintain } = github.access(actor);
+  if (!canMaintain) {
     throw new RefusedReleaseError(
-      `Only maintainers and admins can start a release by hand, and ${actor}'s role is ${role ?? "unknown"}`,
+      `Only maintainers and admins can start a release by hand, and ${actor}'s role is ${role}`,
     );
   }
 

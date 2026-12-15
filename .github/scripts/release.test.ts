@@ -31,6 +31,11 @@ const OLD_RELEASES = `## v0.680.0 (2026-12-09)
 
 const CHANGES = "## Changes";
 
+const access = (role: string, maintain: boolean) => ({
+  role_name: role,
+  user: { permissions: { maintain } },
+});
+
 const NOTICE = "## Notice: Reinstall PHP\n\nRun `qlty install php` again.";
 
 function changelogText(...bullets: string[]): string {
@@ -272,10 +277,10 @@ describe("with a repository", () => {
     };
     const ROLES = {
       "repos/owner/repo/collaborators/maintainer/permission": [
-        { role_name: "maintain" },
+        access("maintain", true),
       ],
       "repos/owner/repo/collaborators/writer/permission": [
-        { role_name: "write" },
+        access("write", false),
       ],
       "repos/owner/repo/collaborators/renamed/permission": [
         new NotFoundError("renamed is not a user"),
@@ -476,9 +481,9 @@ describe("with a repository", () => {
       head = repository.commit(changelogText("- Fix (#2)"));
     });
 
-    const role = (name: string) => ({
+    const role = (name: string, maintain = true) => ({
       "repos/owner/repo/collaborators/octocat/permission": [
-        { role_name: name },
+        access(name, maintain),
       ],
     });
     const mainAt = (sha: string) => ({
@@ -503,9 +508,13 @@ describe("with a repository", () => {
       assert.equal(await run(role("admin")), "0.681.0");
     });
 
+    test("releases main for a custom role built on maintain", async () => {
+      assert.equal(await run(role("Bypass Rulesets")), "0.681.0");
+    });
+
     test("refuses a writer", async () => {
       await assert.rejects(
-        run(role("write")),
+        run(role("write", false)),
         /Only maintainers and admins can start a release by hand, and octocat's role is write/,
       );
     });
@@ -574,7 +583,7 @@ describe("with a repository", () => {
     test("re-run refuses a writer", async () => {
       repository.tag("v0.681.0", head);
       await assert.rejects(
-        run(role("write"), { rerun: true }),
+        run(role("write", false), { rerun: true }),
         /octocat's role is write/,
       );
     });
