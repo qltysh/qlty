@@ -1,9 +1,12 @@
-use std::{fmt, io, sync::mpsc, sync::OnceLock, thread, time::Duration};
+use std::{fmt, io, path::Path, sync::mpsc, sync::OnceLock, thread, time::Duration};
 
 use anyhow::Result;
 use console::style;
 use qlty_cloud::InvalidTokenCharacterError;
-use qlty_config::{config::Builder, Workspace};
+use qlty_config::{
+    config::{safe_list, Builder},
+    Workspace,
+};
 use serde::Deserialize;
 use tracing::{debug, info, warn};
 use url::Url;
@@ -33,14 +36,15 @@ pub fn settings_url() -> Option<&'static str> {
 }
 
 pub fn print_local_file_unused_note() {
-    let Some(repository) = Workspace::new()
-        .ok()
-        .and_then(|workspace| origin_repository(&workspace))
-    else {
+    let Some((workspace, repository)) = Workspace::new().ok().and_then(|workspace| {
+        origin_repository(&workspace).map(|repository| (workspace, repository))
+    }) else {
         return;
     };
 
-    if let Some(Answer::Config { settings_url, .. }) = answer(&repository, saved_login()) {
+    if let Some(Answer::Config { settings_url, .. }) =
+        answer(&repository, &workspace.root, saved_login())
+    {
         eprintln!("{}", local_file_unused_note(&repository, &settings_url));
     }
 }
@@ -56,7 +60,7 @@ fn cloud_config(workspace: &Workspace) -> Option<String> {
         }
     }
 
-    match answer(&repository, login)? {
+    match answer(&repository, &workspace.root, login)? {
         Answer::Config { toml, settings_url } => {
             info!("Using the analysis config from Qlty Cloud for {repository}");
             eprintln!(
@@ -69,16 +73,32 @@ fn cloud_config(workspace: &Workspace) -> Option<String> {
         Answer::NoCloudConfig => None,
         Answer::Unavailable(reason) => {
             warn!("Couldn't get the analysis config from Qlty Cloud for {repository}: {reason}");
-            let warning = format!(
-                "{} {}",
-                style("WARNING:").bold().yellow(),
-                unavailable_message(&repository, &reason, has_qlty_toml)
+            print_warning(unavailable_message(&repository, &reason, has_qlty_toml));
+            None
+        }
+        Answer::Blocked {
+            settings,
+            settings_url,
+        } => {
+            warn!(
+                "Not using the analysis config from Qlty Cloud for {repository}, which sets {}",
+                settings.join(", ")
             );
-            eprintln!("{warning}");
-            CLOSING_NOTE.set(warning).ok();
+            print_warning(blocked_message(
+                &repository,
+                &settings,
+                &settings_url,
+                has_qlty_toml,
+            ));
             None
         }
     }
+}
+
+fn print_warning(message: String) {
+    let warning = format!("{} {message}", style("WARNING:").bold().yellow());
+    eprintln!("{warning}");
+    CLOSING_NOTE.set(warning).ok();
 }
 
 fn using_notice(repository: &GitHubRepository, settings_url: &str, has_qlty_toml: bool) -> String {
@@ -111,14 +131,50 @@ fn unavailable_message(repository: &GitHubRepository, reason: &str, has_qlty_tom
     }
 }
 
-fn answer(repository: &GitHubRepository, saved_login: Result<SavedLogin>) -> Option<Answer> {
+fn blocked_message(
+    repository: &GitHubRepository,
+    settings: &[String],
+    settings_url: &str,
+    has_qlty_toml: bool,
+) -> String {
+    let fallback = if has_qlty_toml {
+        ", so this run uses .qlty/qlty.toml"
+    } else {
+        ""
+    };
+    format!(
+        "Couldn't use {repository}'s analysis config from Qlty Cloud{fallback}. The CLI doesn't run these settings from Qlty Cloud: {}. Remove them from the config in Qlty Cloud, or move the config to .qlty/qlty.toml: {settings_url}",
+        settings.join(", ")
+    )
+}
+
+fn answer(
+    repository: &GitHubRepository,
+    root: &Path,
+    saved_login: Result<SavedLogin>,
+) -> Option<Answer> {
     match saved_login {
-        Ok(SavedLogin::Token(token)) => Some(fetch(repository, &token)),
+        Ok(SavedLogin::Token(token)) => Some(checked(fetch(repository, &token), root)),
         Ok(SavedLogin::Missing | SavedLogin::NoStorage) => None,
         Err(err) => {
             debug!("The saved login couldn't be read: {err:#}");
             Some(Answer::Unavailable(LOGIN_UNREADABLE.to_string()))
         }
+    }
+}
+
+fn checked(answer: Answer, root: &Path) -> Answer {
+    let Answer::Config { toml, settings_url } = answer else {
+        return answer;
+    };
+
+    match safe_list::blocked_settings(&toml, root) {
+        Ok(settings) if !settings.is_empty() => Answer::Blocked {
+            settings,
+            settings_url,
+        },
+        // A config that doesn't parse fails later with the builder's own error.
+        _ => Answer::Config { toml, settings_url },
     }
 }
 
@@ -188,7 +244,14 @@ fn is_github_name(name: &str) -> bool {
 
 #[derive(Debug, PartialEq)]
 enum Answer {
-    Config { toml: String, settings_url: String },
+    Config {
+        toml: String,
+        settings_url: String,
+    },
+    Blocked {
+        settings: Vec<String>,
+        settings_url: String,
+    },
     NoCloudConfig,
     Unavailable(String),
 }
@@ -469,7 +532,11 @@ mod tests {
     #[test]
     fn test_no_saved_login() {
         assert_eq!(
-            answer(&repository("acme", "app").unwrap(), Ok(SavedLogin::Missing)),
+            answer(
+                &repository("acme", "app").unwrap(),
+                Path::new("."),
+                Ok(SavedLogin::Missing)
+            ),
             None
         );
     }
@@ -479,6 +546,7 @@ mod tests {
         assert_eq!(
             answer(
                 &repository("acme", "app").unwrap(),
+                Path::new("."),
                 Ok(SavedLogin::NoStorage)
             ),
             None
@@ -490,9 +558,81 @@ mod tests {
         assert_eq!(
             answer(
                 &repository("acme", "app").unwrap(),
+                Path::new("."),
                 Err(anyhow::anyhow!("keychain locked"))
             ),
             Some(Answer::Unavailable(LOGIN_UNREADABLE.to_string()))
+        );
+    }
+
+    fn config_answer(toml: &str) -> Answer {
+        Answer::Config {
+            toml: toml.to_string(),
+            settings_url: "https://qlty.sh/s".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_web_config_with_a_blocked_setting() {
+        let root = tempfile::TempDir::new().unwrap();
+        let toml = "[[plugin]]\nname = \"eslint\"\nconfig_files = [\"eslint.config.js\"]\n";
+
+        assert_eq!(
+            checked(config_answer(toml), root.path()),
+            Answer::Blocked {
+                settings: vec![r#"plugin "eslint": config_files"#.to_string()],
+                settings_url: "https://qlty.sh/s".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn test_web_config_on_the_safe_list() {
+        let root = tempfile::TempDir::new().unwrap();
+        let toml = "[[plugin]]\nname = \"eslint\"\nversion = \"9.15.0\"\n";
+
+        assert_eq!(
+            checked(config_answer(toml), root.path()),
+            config_answer(toml)
+        );
+    }
+
+    #[test]
+    fn test_web_config_that_does_not_parse() {
+        let root = tempfile::TempDir::new().unwrap();
+
+        assert_eq!(
+            checked(config_answer("[[plugin]\n"), root.path()),
+            config_answer("[[plugin]\n")
+        );
+    }
+
+    #[test]
+    fn test_blocked_with_a_qlty_toml() {
+        assert_eq!(
+            blocked_message(
+                &repository("acme", "app").unwrap(),
+                &[
+                    "plugins.definitions.semgrep".to_string(),
+                    r#"plugin "eslint": fetch"#.to_string()
+                ],
+                "https://qlty.sh/s",
+                true
+            ),
+            r#"Couldn't use acme/app's analysis config from Qlty Cloud, so this run uses .qlty/qlty.toml. The CLI doesn't run these settings from Qlty Cloud: plugins.definitions.semgrep, plugin "eslint": fetch. Remove them from the config in Qlty Cloud, or move the config to .qlty/qlty.toml: https://qlty.sh/s"#
+        );
+    }
+
+    #[test]
+    fn test_blocked_without_a_qlty_toml() {
+        assert_eq!(
+            blocked_message(
+                &repository("acme", "app").unwrap(),
+                &[r#"plugin "eslint": fetch"#.to_string()],
+                "https://qlty.sh/s",
+                false
+            ),
+            r#"Couldn't use acme/app's analysis config from Qlty Cloud. The CLI doesn't run these settings from Qlty Cloud: plugin "eslint": fetch. Remove them from the config in Qlty Cloud, or move the config to .qlty/qlty.toml: https://qlty.sh/s"#
         );
     }
 

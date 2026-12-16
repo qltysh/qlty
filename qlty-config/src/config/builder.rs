@@ -393,7 +393,7 @@ impl Builder {
         Ok(())
     }
 
-    fn parse_toml_as_config(toml: Value) -> Result<QltyConfig> {
+    pub(crate) fn parse_toml_as_config(toml: Value) -> Result<QltyConfig> {
         let yaml = serde_yaml::to_string(&toml).unwrap();
         let file = File::from_str(&yaml, FileFormat::Yaml);
         let builder = Config::builder().add_source(file);
