@@ -50,24 +50,29 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # The release pull request skips the unit tests, so the commit it's made from has to have passed them. Unit Tests
-      # doesn't run for a commit that can't affect it, so its newest run on main covers everything before it.
+      # only runs for commits that change the paths in cli.yml, so this looks for a run on the last commit that did, or on
+      # a later one. While the newest run is from before that commit, the commit's own run hasn't been listed yet.
       - name: Wait for the unit tests to pass on main
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          LAST_CHANGE="$(git log -1 --format=%H -- 'qlty-*' 'Cargo.*' rust-toolchain.toml .github/workflows/cli.yml)"
           while true; do
             if RUN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/cli.yml/runs?branch=main&event=push&per_page=1" \
-              --jq '.workflow_runs[0] | [.status, .conclusion // "none", .html_url] | @tsv')"; then
-              IFS=$'\t' read -r STATUS CONCLUSION URL <<< "$RUN"
-              if [ "$STATUS" = completed ] && [ "$CONCLUSION" = success ]; then
+              --jq '.workflow_runs[0] | [.status, .conclusion // "none", .head_sha, .html_url] | @tsv')"; then
+              IFS=$'\t' read -r STATUS CONCLUSION TESTED_SHA URL <<< "$RUN"
+              if git merge-base --is-ancestor "$TESTED_SHA" "${LAST_CHANGE}^" 2> /dev/null; then
+                echo "Waiting for Unit Tests to start on ${LAST_CHANGE}"
+              elif [ "$STATUS" = completed ] && [ "$CONCLUSION" = success ]; then
                 echo "Unit Tests passed: ${URL}"
                 break
               elif [ "$STATUS" = completed ]; then
                 echo "::error::Unit Tests ended with ${CONCLUSION} on main: ${URL}"
                 exit 1
+              else
+                echo "Waiting for ${URL}"
               fi
-              echo "Waiting for ${URL}"
             fi
             sleep 30
           done
