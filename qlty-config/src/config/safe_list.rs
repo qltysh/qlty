@@ -1,8 +1,10 @@
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::Result;
+use toml::Value;
+
 use super::{Builder, EnabledPlugin, EnabledRuntimes, PluginsConfig, SourceDef};
 use crate::QltyConfig;
-use anyhow::Result;
-use std::path::{Component, Path, PathBuf};
-use toml::Value;
 
 pub fn blocked_settings(toml: &str, root: &Path) -> Result<Vec<String>> {
     let toml = toml.parse::<Value>()?;
@@ -12,7 +14,7 @@ pub fn blocked_settings(toml: &str, root: &Path) -> Result<Vec<String>> {
         return Ok(path_keys);
     }
 
-    let config = Builder::parse_toml_as_config(toml)?;
+    let config = Builder::parse_toml_as_config_without_warnings(toml)?;
     Ok(blocked_config_settings(config, root))
 }
 
@@ -92,27 +94,21 @@ fn plugin_definition_settings(plugins: &PluginsConfig) -> Vec<String> {
 }
 
 fn blocked_source(source: &SourceDef) -> Option<String> {
-    let SourceDef {
-        default,
-        directory,
-        repository,
-        reference,
-        branch,
-        tag,
-        name,
-    } = source;
-
-    let qlty_default = *default == Some(true)
-        && directory.is_none()
-        && repository.is_none()
-        && reference.is_none()
-        && branch.is_none()
-        && tag.is_none();
-
-    (!qlty_default).then(|| match name {
-        Some(name) => format!("source {name:?}"),
-        None => "source".to_string(),
-    })
+    match source {
+        SourceDef {
+            default: Some(true),
+            directory: None,
+            repository: None,
+            reference: None,
+            branch: None,
+            tag: None,
+            name: _,
+        } => None,
+        SourceDef {
+            name: Some(name), ..
+        } => Some(format!("source {name:?}")),
+        SourceDef { name: None, .. } => Some("source".to_string()),
+    }
 }
 
 fn runtime_settings(runtimes: &EnabledRuntimes) -> Vec<String> {
@@ -146,11 +142,10 @@ fn enabled_plugin_settings(plugin: EnabledPlugin, root: &Path) -> Vec<String> {
     } = plugin;
 
     let prefix = PathBuf::from(prefix.unwrap_or_default());
-    let package_file_outside_repo = package_file
-        .is_some_and(|file| !resolves_in_repo(root, &prefix.join(package_file_path(&file))));
 
     [
         ("version", !is_plain_version(&version)),
+        ("package_file", package_file.is_some()),
         ("extra_packages", !extra_packages.is_empty()),
         ("config_files", !config_files.is_empty()),
         ("affects_cache", !affects_cache.is_empty()),
@@ -161,7 +156,6 @@ fn enabled_plugin_settings(plugin: EnabledPlugin, root: &Path) -> Vec<String> {
             allow_unverified_download == Some(true),
         ),
         ("prefix", !stays_in_repo(root, &prefix)),
-        ("package_file", package_file_outside_repo),
     ]
     .into_iter()
     .filter(|(_, blocked)| *blocked)
@@ -191,30 +185,21 @@ fn is_go_pseudo_version(version: &str) -> bool {
         && timestamp.chars().all(|c| c.is_ascii_digit())
 }
 
-// Strips a leading root the way the planner does before it joins the prefix.
-fn package_file_path(file: &str) -> &Path {
-    let path = Path::new(file);
-    let path = path.strip_prefix("/").unwrap_or(path);
-    path.strip_prefix("\\").unwrap_or(path)
-}
+fn stays_in_repo(root: &Path, path: &Path) -> bool {
+    let mut depth = 0usize;
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => {}
+            Component::ParentDir if depth > 0 => depth -= 1,
+            _ => return false,
+        }
+    }
 
-fn resolves_in_repo(root: &Path, path: &Path) -> bool {
-    root.join(path).canonicalize().is_ok_and(|resolved| {
+    root.join(path).canonicalize().map_or(true, |resolved| {
         root.canonicalize()
             .is_ok_and(|root| resolved.starts_with(root))
     })
-}
-
-fn stays_in_repo(root: &Path, path: &Path) -> bool {
-    let only_names = path
-        .components()
-        .all(|component| matches!(component, Component::Normal(_) | Component::CurDir));
-
-    only_names
-        && root.join(path).canonicalize().map_or(true, |resolved| {
-            root.canonicalize()
-                .is_ok_and(|root| resolved.starts_with(root))
-        })
 }
 
 #[cfg(test)]
@@ -231,7 +216,6 @@ mod test {
     fn test_settings_on_the_safe_list() {
         let root = TempDir::new().unwrap();
         std::fs::create_dir(root.path().join("web")).unwrap();
-        std::fs::write(root.path().join("web/package.json"), "{}").unwrap();
 
         let toml = r#"
             config_version = "0"
@@ -259,7 +243,6 @@ mod test {
             mode = "block"
             triggers = ["pre-commit"]
             prefix = "web"
-            package_file = "package.json"
             allow_unverified_download = false
 
             [[plugin]]
@@ -449,56 +432,6 @@ mod test {
     }
 
     #[test]
-    fn test_package_file_outside_the_repo() {
-        assert_eq!(
-            blocked(
-                r#"
-                [[plugin]]
-                name = "eslint"
-                package_file = "../package.json"
-                "#
-            ),
-            vec![r#"plugin "eslint": package_file"#]
-        );
-    }
-
-    #[test]
-    fn test_package_file_from_the_repo_root() {
-        let root = TempDir::new().unwrap();
-        std::fs::write(root.path().join("package.json"), "{}").unwrap();
-
-        let toml = r#"
-            [[plugin]]
-            name = "eslint"
-            package_file = "/package.json"
-        "#;
-
-        assert_eq!(
-            blocked_settings(toml, root.path()).unwrap(),
-            Vec::<String>::new()
-        );
-    }
-
-    #[test]
-    fn test_package_file_above_the_prefix() {
-        let root = TempDir::new().unwrap();
-        std::fs::create_dir(root.path().join("web")).unwrap();
-        std::fs::write(root.path().join("package.json"), "{}").unwrap();
-
-        let toml = r#"
-            [[plugin]]
-            name = "eslint"
-            prefix = "web"
-            package_file = "../package.json"
-        "#;
-
-        assert_eq!(
-            blocked_settings(toml, root.path()).unwrap(),
-            Vec::<String>::new()
-        );
-    }
-
-    #[test]
     fn test_package_filters() {
         assert_eq!(
             blocked(
@@ -526,26 +459,16 @@ mod test {
         );
     }
 
-    #[cfg(unix)]
     #[test]
-    fn test_package_file_linked_outside_the_repo() {
-        let root = TempDir::new().unwrap();
-        let outside = TempDir::new().unwrap();
-        std::fs::write(outside.path().join("package.json"), "{}").unwrap();
-        std::os::unix::fs::symlink(
-            outside.path().join("package.json"),
-            root.path().join("package.json"),
-        )
-        .unwrap();
-
-        let toml = r#"
-            [[plugin]]
-            name = "eslint"
-            package_file = "package.json"
-        "#;
-
+    fn test_package_file() {
         assert_eq!(
-            blocked_settings(toml, root.path()).unwrap(),
+            blocked(
+                r#"
+                [[plugin]]
+                name = "eslint"
+                package_file = "package.json"
+                "#
+            ),
             vec![r#"plugin "eslint": package_file"#]
         );
     }

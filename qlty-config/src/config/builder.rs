@@ -393,16 +393,25 @@ impl Builder {
         Ok(())
     }
 
-    pub(crate) fn parse_toml_as_config(toml: Value) -> Result<QltyConfig> {
-        let yaml = serde_yaml::to_string(&toml).unwrap();
-        let file = File::from_str(&yaml, FileFormat::Yaml);
-        let builder = Config::builder().add_source(file);
-        let config = builder.build()?;
+    fn parse_toml_as_config(toml: Value) -> Result<QltyConfig> {
+        let config = Self::toml_to_config_source(toml)?;
         Self::warn_on_unexpected_config(&config);
 
         config
             .try_deserialize()
             .context("Invalid TOML configuration")
+    }
+
+    pub(crate) fn parse_toml_as_config_without_warnings(toml: Value) -> Result<QltyConfig> {
+        Self::toml_to_config_source(toml)?
+            .try_deserialize()
+            .context("Invalid TOML configuration")
+    }
+
+    fn toml_to_config_source(toml: Value) -> Result<Config> {
+        let yaml = serde_yaml::to_string(&toml).unwrap();
+        let file = File::from_str(&yaml, FileFormat::Yaml);
+        Ok(Config::builder().add_source(file).build()?)
     }
 
     fn warn_on_unexpected_config(config: &Config) {
