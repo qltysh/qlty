@@ -26,6 +26,9 @@ env:
 
 jobs:
   test:
+    # Prepare Release only opens a release pull request that changes nothing but version numbers and the changelog, from
+    # a commit that passed these tests. A commit that anyone else pushes to it does run them.
+    if: ${{ !(github.event_name == 'pull_request' && github.actor == 'qlty-releases[bot]' && startsWith(github.head_ref, 'release-')) }}
     strategy:
       fail-fast: false
       matrix:

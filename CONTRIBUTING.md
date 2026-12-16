@@ -61,11 +61,11 @@ Pull requests from forks don't need signed commits. We squash-merge pull request
 
 ### Releases
 
-To release `main`, run the Prepare Release workflow. It opens a pull request that bumps the version and adds release notes drafted by Claude to `CHANGELOG.md`. The pull request merges itself once its checks pass, and the merge builds and publishes the release. `latest` and the Homebrew formula move to it once the install, attestation and Homebrew checks pass.
+Maintainers and admins can release `main` by running the Prepare Release workflow. It opens a pull request that bumps the version and adds release notes drafted by Claude to `CHANGELOG.md`. Review the notes, edit them if needed, and merge the pull request. The merge builds and publishes the release. `latest` and the Homebrew formula move to it once the install, attestation and Homebrew checks pass.
 
-- To edit the release notes first, uncheck `merge` when you run the workflow, then merge the pull request yourself.
-- To stop a release before it merges, close its pull request. A pull request that someone pushes a commit to no longer merges itself.
-- If a check fails, the pull request stays open. Re-run the failed check, then re-run the workflow's failed job.
+- You don't have to wait for the checks to finish. Approve the pull request and choose "Enable auto-merge", and GitHub merges it once the required checks pass.
+- To stop a release before it merges, close its pull request.
+- The release pull request doesn't run the unit tests, because it changes only version numbers and the changelog. The workflow waits for them to pass on `main` first, and the release build runs them again before it publishes.
 - To roll back, cancel any Build run that's still releasing, then run the Promote a Release workflow with the previous version. `latest` stays there until the next release.
 
 ### CLI Test Fixtures
