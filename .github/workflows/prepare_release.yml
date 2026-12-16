@@ -1,3 +1,5 @@
+# The Actions policy "Only maintainers run Prepare Release" in this repository's settings limits who can run this to the
+# maintainers team. The policy names this file's path, so renaming the file lifts the limit.
 name: Prepare Release
 on:
   workflow_dispatch:
@@ -17,6 +19,7 @@ on:
         required: false
         type: string
 permissions:
+  actions: read
   contents: write
   pull-requests: write
 jobs:
@@ -46,6 +49,33 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The release pull request skips the unit tests, so the commit it's made from has to have passed them. Unit Tests
+      # only runs for commits that change the paths in cli.yml, so this looks for a run on the last commit that did, or on
+      # a later one. While the newest run is from before that commit, the commit's own run hasn't been listed yet.
+      - name: Wait for the unit tests to pass on main
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LAST_CHANGE="$(git log -1 --format=%H -- 'qlty-*' 'Cargo.*' rust-toolchain.toml .github/workflows/cli.yml)"
+          while true; do
+            if RUN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/cli.yml/runs?branch=main&event=push&per_page=1" \
+              --jq '.workflow_runs[0] | [.status, .conclusion // "none", .head_sha, .html_url] | @tsv')"; then
+              IFS=$'\t' read -r STATUS CONCLUSION TESTED_SHA URL <<< "$RUN"
+              if git merge-base --is-ancestor "$TESTED_SHA" "${LAST_CHANGE}^" 2> /dev/null; then
+                echo "Waiting for Unit Tests to start on ${LAST_CHANGE}"
+              elif [ "$STATUS" = completed ] && [ "$CONCLUSION" = success ]; then
+                echo "Unit Tests passed: ${URL}"
+                break
+              elif [ "$STATUS" = completed ]; then
+                echo "::error::Unit Tests ended with ${CONCLUSION} on main: ${URL}"
+                exit 1
+              else
+                echo "Waiting for ${URL}"
+              fi
+            fi
+            sleep 30
+          done
       - name: Install cargo-release
         uses: jaxxstorm/action-install-gh-release@v2.1.0
         with:
@@ -54,6 +84,8 @@ jobs:
       - name: Bump version
         id: version
         run: |
+          echo "previous=$(cargo metadata --format-version 1 | jq -r ".workspace_members[0]" | cut -d# -f2)" >> "$GITHUB_OUTPUT"
+
           cargo release version \
             --execute \
             --no-confirm \
@@ -84,6 +116,8 @@ jobs:
             --permission-mode default
             --allowedTools "Read,Grep,Glob,Edit(CHANGELOG.md),Write(CHANGELOG.md),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh release list:*)"
       - name: Validate drafted changes
+        env:
+          PREVIOUS_VERSION: ${{ steps.version.outputs.previous }}
         run: |
           VERSION="${{ steps.version.outputs.version }}"
 
@@ -103,6 +137,11 @@ jobs:
             esac
           done
 
+          # The release pull request skips the unit tests, so only qlty's own version may change in the Cargo files
+          git diff --name-only -- '*Cargo.toml' Cargo.lock | while read -r file; do
+            git show "HEAD:${file}" | sed "s/\"${PREVIOUS_VERSION}\"/\"${VERSION}\"/" | diff - "$file"
+          done
+
           # Extract the new entry for the PR body
           awk "/^## v${VERSION} /{flag=1; next} /^## v[0-9]/{flag=0} flag" \
             CHANGELOG.md > "$RUNNER_TEMP/changelog_entry.txt"
@@ -113,8 +152,8 @@ jobs:
           {
             echo "Automated PR for release ${VERSION}."
             echo
-            echo "Review (and edit, if needed) the changelog entry below, then"
-            echo "merge this pull request to publish the release."
+            echo "Review (and edit, if needed) the changelog entry below, then merge this"
+            echo "pull request to publish the release and move \`latest\` to it."
             echo
             echo "## Draft release notes"
             echo

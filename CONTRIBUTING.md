@@ -17,6 +17,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
 - [I Have a Question](#i-have-a-question)
 - [I Want To Contribute](#i-want-to-contribute)
 - [Signed Commits](#signed-commits)
+- [Releases](#releases)
 - [CLI Test Fixtures](#cli-test-fixtures)
 - [Reporting Bugs](#reporting-bugs)
 - [Suggesting Enhancements](#suggesting-enhancements)
@@ -57,6 +58,15 @@ The community will be able to reply right away, and the Qlty team aims to reply 
 Every branch in this repository requires signed commits. GitHub rejects a push to `qltysh/qlty` that contains a commit without a [verified signature](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification). To set up signing, follow GitHub's guide to [signing commits](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits).
 
 Pull requests from forks don't need signed commits. We squash-merge pull requests, and GitHub signs the squashed commit.
+
+### Releases
+
+Members of the `maintainers` team can release `main` by running the Prepare Release workflow. It opens a pull request that bumps the version and adds release notes drafted by Claude to `CHANGELOG.md`. Review the notes, edit them if needed, and merge the pull request. The merge builds and publishes the release. `latest` and the Homebrew formula move to it once the install, attestation and Homebrew checks pass.
+
+- You don't have to wait for the checks to finish. Approve the pull request and choose "Enable auto-merge", and GitHub merges it once the required checks pass.
+- To stop a release before it merges, close its pull request.
+- The release pull request doesn't run the unit tests, because it changes only version numbers and the changelog. The workflow waits for them to pass on `main` first, and the release build runs them again before it publishes.
+- To roll back, cancel any Build run that's still releasing, then run the Promote a Release workflow with the previous version. `latest` stays there until the next release.
 
 ### CLI Test Fixtures
 
