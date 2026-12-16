@@ -1,3 +1,5 @@
+# The Actions policy "Only maintainers run Prepare Release" in this repository's settings limits who can run this to the
+# maintainers team. The policy names this file's path, so renaming the file lifts the limit.
 name: Prepare Release
 on:
   workflow_dispatch:
@@ -25,16 +27,6 @@ jobs:
     runs-on: ubuntu-latest
     environment: qlty-releases
     steps:
-      # The maintain permission, not the role name, because a custom role built on maintain has a name of its own
-      - name: Refuse a run from anyone but a maintainer or admin
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          CAN_MAINTAIN="$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${GITHUB_TRIGGERING_ACTOR}/permission" --jq .user.permissions.maintain)"
-          if [ "$CAN_MAINTAIN" != true ]; then
-            echo "::error::Only maintainers and admins can release, and ${GITHUB_TRIGGERING_ACTOR} is neither"
-            exit 1
-          fi
       - uses: actions/create-github-app-token@v2.2.0
         id: app-token
         with:

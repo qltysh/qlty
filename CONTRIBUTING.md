@@ -61,7 +61,7 @@ Pull requests from forks don't need signed commits. We squash-merge pull request
 
 ### Releases
 
-Maintainers and admins can release `main` by running the Prepare Release workflow. It opens a pull request that bumps the version and adds release notes drafted by Claude to `CHANGELOG.md`. Review the notes, edit them if needed, and merge the pull request. The merge builds and publishes the release. `latest` and the Homebrew formula move to it once the install, attestation and Homebrew checks pass.
+Members of the `maintainers` team can release `main` by running the Prepare Release workflow. It opens a pull request that bumps the version and adds release notes drafted by Claude to `CHANGELOG.md`. Review the notes, edit them if needed, and merge the pull request. The merge builds and publishes the release. `latest` and the Homebrew formula move to it once the install, attestation and Homebrew checks pass.
 
 - You don't have to wait for the checks to finish. Approve the pull request and choose "Enable auto-merge", and GitHub merges it once the required checks pass.
 - To stop a release before it merges, close its pull request.
