@@ -43,7 +43,7 @@ default = true
 [[source]]
 name = "qlty-source"
 repository = "https://github.com/qltysh/qlty-source"
-branch = "main"
+branch = "biome-replaces-eslint"
 
 # Disable linters which are likely to produce false positives
 # on our test fixtures directories
