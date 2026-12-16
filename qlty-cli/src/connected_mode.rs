@@ -16,6 +16,7 @@ const UNREADABLE: &str = "The CLI couldn't read Qlty Cloud's answer.";
 const LOGIN_UNREADABLE: &str = "The saved Qlty Cloud login couldn't be read.";
 
 static CLOSING_NOTE: OnceLock<String> = OnceLock::new();
+static SETTINGS_URL: OnceLock<String> = OnceLock::new();
 
 pub fn install() {
     Builder::set_cloud_config_loader(cloud_config);
@@ -24,6 +25,23 @@ pub fn install() {
 pub fn print_closing_note() {
     if let Some(note) = CLOSING_NOTE.get() {
         eprintln!("{note}");
+    }
+}
+
+pub fn settings_url() -> Option<&'static str> {
+    SETTINGS_URL.get().map(String::as_str)
+}
+
+pub fn print_local_file_unused_note() {
+    let Some(repository) = Workspace::new()
+        .ok()
+        .and_then(|workspace| origin_repository(&workspace))
+    else {
+        return;
+    };
+
+    if let Some(Answer::Config { settings_url, .. }) = answer(&repository, saved_login()) {
+        eprintln!("{}", local_file_unused_note(&repository, &settings_url));
     }
 }
 
@@ -45,6 +63,7 @@ fn cloud_config(workspace: &Workspace) -> Option<String> {
                 "{}",
                 using_notice(&repository, &settings_url, has_qlty_toml)
             );
+            SETTINGS_URL.set(settings_url).ok();
             Some(toml)
         }
         Answer::NoCloudConfig => None,
@@ -68,6 +87,10 @@ fn using_notice(repository: &GitHubRepository, settings_url: &str, has_qlty_toml
     } else {
         format!("Using {repository}'s analysis config from Qlty Cloud: {settings_url}")
     }
+}
+
+fn local_file_unused_note(repository: &GitHubRepository, settings_url: &str) -> String {
+    format!("{repository} uses its analysis config from Qlty Cloud, so .qlty/qlty.toml doesn't affect `qlty check`. Edit the config in Qlty Cloud: {settings_url}")
 }
 
 fn login_hint(
@@ -392,6 +415,14 @@ mod tests {
                 false
             ),
             "Using acme/app's analysis config from Qlty Cloud: https://qlty.sh/s"
+        );
+    }
+
+    #[test]
+    fn test_local_file_unused_note() {
+        assert_eq!(
+            local_file_unused_note(&repository("acme", "app").unwrap(), "https://qlty.sh/s"),
+            "acme/app uses its analysis config from Qlty Cloud, so .qlty/qlty.toml doesn't affect `qlty check`. Edit the config in Qlty Cloud: https://qlty.sh/s"
         );
     }
 

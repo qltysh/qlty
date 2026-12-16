@@ -1,4 +1,4 @@
-use crate::{Arguments, CommandError, CommandSuccess};
+use crate::{connected_mode, Arguments, CommandError, CommandSuccess};
 use anyhow::Result;
 use clap::Args;
 use console::style;
@@ -51,10 +51,13 @@ impl List {
         println!();
         println!("Learn more: {}", style("https://qlty.sh/d/plugins").bold());
         println!();
-        println!(
-            "Run {} to enable plugins",
-            style("qlty plugins enable [plugin]").cyan().bold()
-        );
+        match connected_mode::settings_url() {
+            Some(url) => println!("Edit the plugins in Qlty Cloud: {}", style(url).bold()),
+            None => println!(
+                "Run {} to enable plugins",
+                style("qlty plugins enable [plugin]").cyan().bold()
+            ),
+        }
         CommandSuccess::ok()
     }
 }
