@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Report an error when `biome format` fails, such as on a `biome.json` that Biome rejects. `qlty check` and `qlty fmt` treated the failure as success before, so formatting issues from that run were missing (#3115)
+
 ## v0.681.0 (2026-12-14)
 
 ### New

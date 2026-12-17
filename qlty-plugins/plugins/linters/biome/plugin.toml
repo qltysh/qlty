@@ -58,11 +58,14 @@ output_missing = "parse"
 runs_from = { type = "root_or_outermost_config" }
 batch_by = "invocation_directory"
 
+# `biome format --write` exits 1 only on errors, such as an invalid config or a
+# file it can't parse, so exit 1 must fail the run. `--no-errors-on-unmatched`
+# keeps a batch whose files biome ignores or doesn't format exiting 0.
 # The first matching entry wins, so this one must stay before "<2.4.0".
 [[plugins.definitions.biome.drivers.format.version]]
 version_matcher = "<2.0.0"
-script = "biome format --write ${target}"
-success_codes = [0, 1]
+script = "biome format --write --no-errors-on-unmatched ${target}"
+success_codes = [0]
 output = "rewrite"
 batch = true
 cache_results = true
@@ -71,8 +74,8 @@ suggested = "config"
 
 [[plugins.definitions.biome.drivers.format.version]]
 version_matcher = "<2.4.0"
-script = "biome format --write ${target}"
-success_codes = [0, 1]
+script = "biome format --write --no-errors-on-unmatched ${target}"
+success_codes = [0]
 output = "rewrite"
 batch = true
 cache_results = true
@@ -85,8 +88,8 @@ batch_by = "invocation_directory"
 version_matcher = ">=2.4.0"
 # Biome 2.4.0 added the hidden config names.
 config_files = [".biome.json", ".biome.jsonc"]
-script = "biome format --write ${target}"
-success_codes = [0, 1]
+script = "biome format --write --no-errors-on-unmatched ${target}"
+success_codes = [0]
 output = "rewrite"
 batch = true
 cache_results = true
