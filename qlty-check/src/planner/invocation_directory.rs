@@ -146,6 +146,7 @@ impl InvocationDirectoryPlanner {
         let fetched_configs = self.plugin.fetch.iter().map(|fetch| PluginConfigFile {
             path: self.workspace_root.join(&fetch.path),
             contents: String::new(),
+            exported: false,
         });
 
         let outermost_config_directory = self
@@ -423,6 +424,7 @@ mod test {
             .map(|path| PluginConfigFile {
                 path: temp_dir.join(path),
                 contents: String::new(),
+                exported: false,
             })
             .collect();
         planner

@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 use tracing::{debug, error, warn};
 
@@ -14,6 +14,9 @@ use tracing::{debug, error, warn};
 pub struct PluginConfigFile {
     pub path: PathBuf,
     pub contents: String,
+    /// Exported from a source: a fallback for the whole workspace wherever it is linked.
+    #[serde(skip)]
+    pub exported: bool,
 }
 
 impl Ord for PluginConfigFile {
@@ -36,6 +39,7 @@ impl PluginConfigFile {
         Ok(Self {
             path: path.to_path_buf(),
             contents,
+            exported: false,
         })
     }
 }
@@ -64,6 +68,35 @@ pub fn config_globset(config_files: &Vec<PathBuf>) -> Result<GlobSet> {
     Ok(globset.build()?)
 }
 
+/// Exported config files go to the workspace root, unless one of the plugin's
+/// `config_files` patterns names a subdirectory, such as `.github/actionlint.yaml`.
+pub fn exported_config_destination(
+    exported_config_path: &Path,
+    config_globset: &GlobSet,
+) -> Result<PathBuf> {
+    let mut components = exported_config_path.components();
+    let mut suffixes = vec![];
+    while components.clone().next().is_some() {
+        suffixes.push(components.as_path());
+        components.next();
+    }
+
+    let destination = suffixes.into_iter().rev().find(|suffix| {
+        suffix
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+            && config_globset.is_match(suffix)
+    });
+    if let Some(destination) = destination {
+        return Ok(destination.to_path_buf());
+    }
+
+    exported_config_path
+        .file_name()
+        .map(PathBuf::from)
+        .with_context(|| format!("Invalid exported config path: {exported_config_path:?}"))
+}
+
 fn exclude_globset(exclude_patterns: &Vec<String>) -> Result<GlobSet> {
     let mut globset = GlobSetBuilder::new();
 
@@ -85,27 +118,26 @@ pub fn plugin_configs(planner: &Planner) -> Result<HashMap<String, Vec<PluginCon
     let mut configs: HashMap<String, Vec<PluginConfigFile>> = HashMap::new();
 
     for active_plugin in &plugins {
-        plugins_configs.push(PluginConfig {
+        let plugin_config = PluginConfig {
             plugin_name: active_plugin.name.clone(),
             config_globset: config_globset(&active_plugin.plugin.config_files)?,
-        });
+        };
 
         for exported_config_path in &active_plugin.plugin.exported_config_paths {
             debug!(
                 "Adding exported config path ({:?}) to plugin config {}",
                 exported_config_path, &active_plugin.name,
             );
-            let file_name = exported_config_path.file_name().ok_or(anyhow::anyhow!(
-                "Invalid exported config path: {:?}",
-                exported_config_path
-            ))?;
-
-            let exported_path = planner.workspace.root.join(file_name);
+            let exported_path = planner.workspace.root.join(exported_config_destination(
+                exported_config_path,
+                &plugin_config.config_globset,
+            )?);
 
             // Create an empty config file entry for exported config paths.
             let config_file = PluginConfigFile {
                 path: exported_path.clone(),
                 contents: String::new(),
+                exported: true,
             };
 
             configs
@@ -113,6 +145,8 @@ pub fn plugin_configs(planner: &Planner) -> Result<HashMap<String, Vec<PluginCon
                 .or_default()
                 .push(config_file);
         }
+
+        plugins_configs.push(plugin_config);
     }
 
     let exclude_globset = exclude_globset(&planner.config.exclude_patterns)?;
@@ -157,4 +191,48 @@ pub fn plugin_configs(planner: &Planner) -> Result<HashMap<String, Vec<PluginCon
     }
 
     Ok(configs)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn test_exported_config_destination_keeps_subdirectory_named_by_config_files() {
+        let config_files = vec![PathBuf::from(".github/actionlint.yaml")];
+        assert_eq!(
+            exported_config_destination(
+                Path::new("/sources/shared/.github/actionlint.yaml"),
+                &config_globset(&config_files).unwrap()
+            )
+            .unwrap(),
+            PathBuf::from(".github/actionlint.yaml")
+        );
+    }
+
+    #[test]
+    fn test_exported_config_destination_uses_root_when_config_files_name_no_subdirectory() {
+        let config_files = vec![PathBuf::from("config.yml")];
+        assert_eq!(
+            exported_config_destination(
+                Path::new("/sources/shared/subdir/config.yml"),
+                &config_globset(&config_files).unwrap()
+            )
+            .unwrap(),
+            PathBuf::from("config.yml")
+        );
+    }
+
+    #[test]
+    fn test_exported_config_destination_prefers_shortest_match() {
+        let config_files = vec![PathBuf::from("**/config.yml")];
+        assert_eq!(
+            exported_config_destination(
+                Path::new("/sources/shared/subdir/config.yml"),
+                &config_globset(&config_files).unwrap()
+            )
+            .unwrap(),
+            PathBuf::from("config.yml")
+        );
+    }
 }
