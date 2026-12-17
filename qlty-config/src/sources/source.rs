@@ -180,20 +180,19 @@ pub trait Source: SourceFetch {
             .as_table_mut()?
             .iter_mut()
         {
-            plugin
-                .get_mut("exported_config_paths")?
-                .as_array_mut()
-                .map(|values| {
-                    for value in values.iter_mut() {
-                        if let Some(value_str) = value.as_str() {
-                            if let Some(parent) = source_file.path.parent() {
-                                *value = Value::String(
-                                    parent.join(value_str).to_string_lossy().to_string(),
-                                );
-                            }
+            if let Some(values) = plugin
+                .get_mut("exported_config_paths")
+                .and_then(|paths| paths.as_array_mut())
+            {
+                for value in values.iter_mut() {
+                    if let Some(value_str) = value.as_str() {
+                        if let Some(parent) = source_file.path.parent() {
+                            *value =
+                                Value::String(parent.join(value_str).to_string_lossy().to_string());
                         }
                     }
-                });
+                }
+            }
         }
 
         Some(())
@@ -233,6 +232,8 @@ mod test {
         let source_file = SourceFile {
             path: tempdir.join("plugin.toml"),
             contents: r#"
+                [plugins.definitions.another_plugin]
+                config_files = ["another.yml"]
                 [plugins.definitions.myplugin]
                 exported_config_paths = ["config.yml"]
                 [plugins.definitions.my_other_plugin]
