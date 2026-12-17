@@ -1,7 +1,7 @@
 use super::{source::SourceFetch, LocalSource, Source, SourceFile};
 use crate::sources::source::configure_proxy_options;
 use crate::Library;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use auth_git2::GitAuthenticator;
 use git2::{FetchOptions, Remote, RemoteCallbacks, Repository, ResetType};
 use std::path::{Path, PathBuf};
@@ -26,8 +26,16 @@ pub enum GitSourceReference {
 }
 
 impl Source for GitSource {
-    fn is_cached(&self) -> bool {
-        self.local_origin_ref_path(&self.library).exists()
+    fn use_cached(&self) -> Result<()> {
+        if !self.global_origin_ref_path()?.exists() {
+            bail!(
+                "Source {} ({}) is not available locally. Run without --skip-source-fetch, or run `qlty sources fetch` first.",
+                self.origin,
+                self.reference_directory_name()
+            );
+        }
+
+        self.symlink_if_needed()
     }
 
     fn paths(&self) -> Result<Vec<PathBuf>> {
