@@ -51,6 +51,10 @@ Ensure your lockfile is committed to version control and is not listed in `.giti
 OSV-Scanner checks every component listed in `gradle/verification-metadata.xml`, and [Gradle does not remove unused entries](https://docs.gradle.org/current/userguide/dependency_verification.html#cleaning_up_verification_file) from that file when you drop or upgrade a dependency.
 Delete the file and regenerate it with `./gradlew --write-verification-metadata sha256 help`, or use [dependency locking](https://docs.gradle.org/current/userguide/dependency_locking.html) so OSV-Scanner reads `gradle.lockfile` instead.
 
+**OSV-Scanner no longer reports Go standard library vulnerabilities from `go.mod`.**
+Since 2.4.0, OSV-Scanner doesn't check the Go standard library against the `go` directive in `go.mod`, because that directive sets the minimum Go version, not the one your project builds with.
+To check it again, add `ScanGoModVersion = true` to an `osv-scanner.toml` in the same directory as `go.mod`.
+
 ## Links
 
 - [Osv-scanner on GitHub](https://github.com/google/osv-scanner)

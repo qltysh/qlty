@@ -2,13 +2,18 @@
 
 ## Unreleased
 
-### Fixed
-
-- Report an error when Biome rejects its config while formatting, such as a `biome.json` with a key Biome doesn't know. `qlty check` and `qlty fmt` treated the failure as success before, so formatting issues were missing. A file Biome can't parse still doesn't fail the format run, and the lint driver reports it (#3115)
-
 ### Improved
 
 - Plugin drivers can set `error_messages`, text that fails a run when it appears in the tool's output even though the tool exited with a success code (#3115)
+
+### Changed
+
+- Update osv-scanner to 2.7.1. Since 2.4.0, osv-scanner doesn't report Go standard library vulnerabilities from the `go` directive in `go.mod`, which sets the minimum Go version rather than the one a project builds with. To report them again, add `ScanGoModVersion = true` to an `osv-scanner.toml` in the same directory as `go.mod` (#3123)
+
+### Fixed
+
+- Report an error when Biome rejects its config while formatting, such as a `biome.json` with a key Biome doesn't know. `qlty check` and `qlty fmt` treated the failure as success before, so formatting issues were missing. A file Biome can't parse still doesn't fail the format run, and the lint driver reports it (#3115)
+- Fix osv-scanner failing with `unknown field "source"` on lockfiles with packages that have Erlang Ecosystem Foundation advisories, such as most Elixir `mix.lock` files and `yarn.lock` or `pnpm-lock.yaml` files that include `phoenix`. osv-scanner 2.3.0 can't read a field that osv.dev now returns, and 2.7.1 can (#3123)
 
 ## v0.681.0 (2026-12-14)
 
