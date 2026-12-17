@@ -27,6 +27,10 @@ pub enum GitSourceReference {
 
 impl Source for GitSource {
     fn use_cached(&self) -> Result<()> {
+        if self.local_origin_ref_path(&self.library).exists() {
+            return Ok(());
+        }
+
         if !self.global_origin_ref_path()?.exists() {
             bail!(
                 "Source {} ({}) is not available locally. Run without --skip-source-fetch, or run `qlty sources fetch` first.",
