@@ -10,6 +10,7 @@ mod language;
 mod overrides;
 mod plugin;
 mod release;
+pub mod safe_list;
 pub mod smells;
 mod source;
 pub mod triage;
