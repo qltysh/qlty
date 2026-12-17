@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Update osv-scanner to 2.7.1. Since 2.4.0, osv-scanner doesn't report Go standard library vulnerabilities from the `go` directive in `go.mod`, which sets the minimum Go version rather than the one a project builds with. To report them again, add `ScanGoModVersion = true` to an `osv-scanner.toml` in the same directory as `go.mod`
+
+### Fixed
+
+- Fix osv-scanner failing with `unknown field "source"` on lockfiles with packages that have Erlang Ecosystem Foundation advisories, such as most Elixir `mix.lock` files and `yarn.lock` or `pnpm-lock.yaml` files that include `phoenix`. osv-scanner 2.3.0 can't read a field that osv.dev now returns, and 2.7.1 can
+
 ## v0.681.0 (2026-12-14)
 
 ### New
