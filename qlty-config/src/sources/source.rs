@@ -172,6 +172,8 @@ pub trait Source: SourceFetch {
         toml: &mut toml::Value,
         source_file: &SourceFile,
     ) -> Option<()> {
+        let parent = source_file.path.parent()?;
+
         for (_, plugin) in toml
             .as_table_mut()?
             .get_mut("plugins")?
@@ -180,17 +182,16 @@ pub trait Source: SourceFetch {
             .as_table_mut()?
             .iter_mut()
         {
-            if let Some(values) = plugin
+            let Some(values) = plugin
                 .get_mut("exported_config_paths")
                 .and_then(|paths| paths.as_array_mut())
-            {
-                for value in values.iter_mut() {
-                    if let Some(value_str) = value.as_str() {
-                        if let Some(parent) = source_file.path.parent() {
-                            *value =
-                                Value::String(parent.join(value_str).to_string_lossy().to_string());
-                        }
-                    }
+            else {
+                continue;
+            };
+
+            for value in values.iter_mut() {
+                if let Some(value_str) = value.as_str() {
+                    *value = Value::String(parent.join(value_str).to_string_lossy().to_string());
                 }
             }
         }
