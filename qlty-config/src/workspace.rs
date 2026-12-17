@@ -57,7 +57,7 @@ impl Workspace {
         let sources_list = self.sources_list()?;
 
         if skip_source_fetch {
-            sources_list.validate_sources_cached()?;
+            sources_list.use_cached()?;
         } else {
             sources_list.fetch()?;
         }

@@ -6,7 +6,7 @@ pub mod staging_area;
 
 use self::staging_area::{load_config_file_from_qlty_dir, load_config_file_from_repository};
 use crate::llm::Fixer;
-use crate::planner::config_files::config_globset;
+use crate::planner::config_files::{config_globset, exported_config_destination};
 use crate::planner::source_extractor::SourceExtractor;
 use crate::Tool;
 use crate::{
@@ -314,13 +314,23 @@ impl Executor {
             }
         }
 
-        let exported_config_paths = self
-            .plan
-            .invocations
-            .iter()
-            .flat_map(|invocation| invocation.plugin.exported_config_paths.clone())
-            .unique()
-            .collect_vec();
+        let mut exported_config_paths = vec![];
+        for invocation in self.plan.invocations.iter().unique_by(|invocation| {
+            (
+                &invocation.plugin.config_files,
+                &invocation.plugin.exported_config_paths,
+            )
+        }) {
+            let plugin_config_globset =
+                crate::planner::config_files::config_globset(&invocation.plugin.config_files)?;
+            for exported_config_path in &invocation.plugin.exported_config_paths {
+                exported_config_paths.push((
+                    exported_config_path.clone(),
+                    exported_config_destination(exported_config_path, &plugin_config_globset)?,
+                ));
+            }
+        }
+        let exported_config_paths = exported_config_paths.into_iter().unique().collect_vec();
 
         debug!(
             "Walker found {} config and affects cache files in {:.2}s",
@@ -331,21 +341,25 @@ impl Executor {
         let sub_timer = Instant::now();
 
         // load exported config paths before anything else
-        for config_file in &exported_config_paths {
+        for (config_file, destination) in &exported_config_paths {
             if self.plan.workspace.root != self.plan.staging_area.destination_directory {
                 // for formatters
                 if let Some(path) = load_config_file_from_source(
                     config_file,
-                    &self.plan.staging_area.destination_directory,
+                    self.plan
+                        .staging_area
+                        .destination_directory
+                        .join(destination),
                 )? {
                     loaded_config_files.push(path);
                 }
             }
 
             // for linters
-            if let Some(path) =
-                load_config_file_from_source(config_file, &self.plan.workspace.root)?
-            {
+            if let Some(path) = load_config_file_from_source(
+                config_file,
+                self.plan.workspace.root.join(destination),
+            )? {
                 loaded_config_files.push(path);
             }
         }

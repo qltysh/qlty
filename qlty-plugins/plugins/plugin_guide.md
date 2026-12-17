@@ -91,6 +91,7 @@ package = "${MY_PLUGIN}"
 Drivers are defined under `[plugins.definitions.${MY_PLUGIN}.drivers.${driver}]` and contain the script, success codes, output, output format, batch and a few other options.
 
 - `success_codes`: An array of exit codes that denote that the plugin run finished successfully. Ordinarily you might expect this to just be 0 to denote a binary exit successfully, but because many plugins use a 0 vs 1 (or 2) to differentiate between successful runs that did not find any issues vs successful runs that did find issues, Qlty accepts an array of valid exit codes.
+- `error_messages`: An array of text that marks the run as failed when it appears in the plugin's stdout or stderr, even when it exits with one of the `success_codes`. Use it when a tool exits with the same code for issues found and for a failure that hides results, such as a config file the tool rejects.
 - `target`: Customize what is passed to the underlying driver as the target of analysis. By default, the target is a file. In some cases, such as drivers that run whole program analysis, it can be more appropriate to pass a directory. Valid target types are `literal`, `parent`, and `parent_with`:
 
 To specify the project root directory, use `literal`:

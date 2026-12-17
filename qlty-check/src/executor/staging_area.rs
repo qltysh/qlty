@@ -233,12 +233,14 @@ pub fn load_config_file_from_source(
     config_file: impl AsRef<Path>,
     destination: impl AsRef<Path>,
 ) -> Result<Option<String>> {
-    load_config_file_from(
-        &config_file,
-        destination
-            .as_ref()
-            .join(config_file.as_ref().file_name().unwrap()),
-    )
+    // A relative symlink target resolves from the link's directory, not the current one.
+    let config_file = std::path::absolute(config_file.as_ref()).with_context(|| {
+        format!(
+            "Failed to resolve exported config path {}",
+            config_file.as_ref().display()
+        )
+    })?;
+    load_config_file_from(config_file, destination)
 }
 
 pub fn load_config_file_from_qlty_dir(
@@ -425,9 +427,9 @@ mod test {
         create_dir_all(config_file.parent().unwrap()).unwrap();
         std::fs::write(&config_file, "source_config_content").unwrap();
 
-        let result = load_config_file_from_source(&config_file, paths.dest.path()).unwrap();
-
         let dest_file = paths.dest.path().join("conf.yml");
+        let result = load_config_file_from_source(&config_file, &dest_file).unwrap();
+
         assert_eq!(result.unwrap(), dest_file.display().to_string());
         assert!(dest_file.exists());
 

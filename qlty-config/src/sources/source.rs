@@ -75,8 +75,8 @@ impl Default for Box<dyn SourceFetch> {
 }
 
 pub trait Source: SourceFetch {
-    fn is_cached(&self) -> bool {
-        true
+    fn use_cached(&self) -> Result<()> {
+        Ok(())
     }
 
     fn plugin_tomls(&self) -> Result<Vec<SourceFile>> {
@@ -172,6 +172,8 @@ pub trait Source: SourceFetch {
         toml: &mut toml::Value,
         source_file: &SourceFile,
     ) -> Option<()> {
+        let parent = source_file.path.parent()?;
+
         for (_, plugin) in toml
             .as_table_mut()?
             .get_mut("plugins")?
@@ -180,20 +182,18 @@ pub trait Source: SourceFetch {
             .as_table_mut()?
             .iter_mut()
         {
-            plugin
-                .get_mut("exported_config_paths")?
-                .as_array_mut()
-                .map(|values| {
-                    for value in values.iter_mut() {
-                        if let Some(value_str) = value.as_str() {
-                            if let Some(parent) = source_file.path.parent() {
-                                *value = Value::String(
-                                    parent.join(value_str).to_string_lossy().to_string(),
-                                );
-                            }
-                        }
-                    }
-                });
+            let Some(values) = plugin
+                .get_mut("exported_config_paths")
+                .and_then(|paths| paths.as_array_mut())
+            else {
+                continue;
+            };
+
+            for value in values.iter_mut() {
+                if let Some(value_str) = value.as_str() {
+                    *value = Value::String(parent.join(value_str).to_string_lossy().to_string());
+                }
+            }
         }
 
         Some(())
@@ -233,6 +233,8 @@ mod test {
         let source_file = SourceFile {
             path: tempdir.join("plugin.toml"),
             contents: r#"
+                [plugins.definitions.another_plugin]
+                config_files = ["another.yml"]
                 [plugins.definitions.myplugin]
                 exported_config_paths = ["config.yml"]
                 [plugins.definitions.my_other_plugin]
