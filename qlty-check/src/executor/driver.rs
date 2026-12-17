@@ -1,6 +1,7 @@
 use super::compute_invocation_script;
 use super::invocation_result::insecure_flag_enabled;
 use super::invocation_result::FileResult;
+use crate::command::ExecResult;
 use crate::parser::actionlint::Actionlint;
 use crate::parser::ast_grep::AstGrep;
 use crate::parser::bandit::Bandit;
@@ -221,8 +222,13 @@ impl Driver {
         }
     }
 
-    pub fn exit_result(&self, exit_code: Option<i64>) -> Result<ExitResult> {
-        let exit_code = match exit_code {
+    pub fn exit_result(&self, exec_result: &ExecResult) -> Result<ExitResult> {
+        let reported_error = self.error_messages.iter().any(|message| {
+            exec_result.stdout.contains(message) || exec_result.stderr.contains(message)
+        });
+
+        let exit_code = match exec_result.exit_code {
+            Some(_) if reported_error => ExitResult::KnownError,
             Some(code) if self.success_codes.contains(&code) => ExitResult::Success,
             Some(DEFAULT_SUCCESS_EXIT_CODE) if self.success_codes.is_empty() => ExitResult::Success,
             Some(code) if self.error_codes.contains(&code) => ExitResult::KnownError,
@@ -675,13 +681,61 @@ pub mod test {
         }
     }
 
+    fn exited(exit_code: Option<i64>) -> ExecResult {
+        ExecResult {
+            exit_code,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_exit_result_error_messages() {
+        let mut driver = build_driver(vec![0, 1], vec![]);
+        driver.error_messages = vec!["configuration resulted in errors".to_string()];
+
+        let config_error = ExecResult {
+            exit_code: Some(1),
+            stderr: "× Biome exited because the configuration resulted in errors.".to_string(),
+            ..Default::default()
+        };
+        let parse_error = ExecResult {
+            exit_code: Some(1),
+            stderr: "× Code formatting aborted due to parsing errors.".to_string(),
+            ..Default::default()
+        };
+        let error_on_stdout = ExecResult {
+            exit_code: Some(0),
+            stdout: "the configuration resulted in errors".to_string(),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            driver.exit_result(&config_error).unwrap(),
+            ExitResult::KnownError
+        );
+        assert_eq!(
+            driver.exit_result(&parse_error).unwrap(),
+            ExitResult::Success
+        );
+        assert_eq!(
+            driver.exit_result(&error_on_stdout).unwrap(),
+            ExitResult::KnownError
+        );
+    }
+
     #[test]
     fn test_exit_result_success_codes_empty() {
         let driver = build_driver(vec![], vec![1, 2]);
-        assert_eq!(driver.exit_result(Some(0)).unwrap(), ExitResult::Success);
-        assert_eq!(driver.exit_result(Some(1)).unwrap(), ExitResult::KnownError);
         assert_eq!(
-            driver.exit_result(Some(137)).unwrap(),
+            driver.exit_result(&exited(Some(0))).unwrap(),
+            ExitResult::Success
+        );
+        assert_eq!(
+            driver.exit_result(&exited(Some(1))).unwrap(),
+            ExitResult::KnownError
+        );
+        assert_eq!(
+            driver.exit_result(&exited(Some(137))).unwrap(),
             ExitResult::UnknownError
         );
     }
@@ -689,11 +743,20 @@ pub mod test {
     #[test]
     fn test_exit_result_success_codes_present() {
         let driver = build_driver(vec![0, 1], vec![2]);
-        assert_eq!(driver.exit_result(Some(0)).unwrap(), ExitResult::Success);
-        assert_eq!(driver.exit_result(Some(1)).unwrap(), ExitResult::Success);
-        assert_eq!(driver.exit_result(Some(2)).unwrap(), ExitResult::KnownError);
         assert_eq!(
-            driver.exit_result(Some(137)).unwrap(),
+            driver.exit_result(&exited(Some(0))).unwrap(),
+            ExitResult::Success
+        );
+        assert_eq!(
+            driver.exit_result(&exited(Some(1))).unwrap(),
+            ExitResult::Success
+        );
+        assert_eq!(
+            driver.exit_result(&exited(Some(2))).unwrap(),
+            ExitResult::KnownError
+        );
+        assert_eq!(
+            driver.exit_result(&exited(Some(137))).unwrap(),
             ExitResult::UnknownError
         );
     }
@@ -701,13 +764,16 @@ pub mod test {
     #[test]
     fn test_exit_result_error_codes_empty() {
         let driver = build_driver(vec![0], vec![]);
-        assert_eq!(driver.exit_result(Some(0)).unwrap(), ExitResult::Success);
         assert_eq!(
-            driver.exit_result(Some(1)).unwrap(),
+            driver.exit_result(&exited(Some(0))).unwrap(),
+            ExitResult::Success
+        );
+        assert_eq!(
+            driver.exit_result(&exited(Some(1))).unwrap(),
             ExitResult::UnknownError
         );
         assert_eq!(
-            driver.exit_result(Some(137)).unwrap(),
+            driver.exit_result(&exited(Some(137))).unwrap(),
             ExitResult::UnknownError
         );
     }
@@ -715,10 +781,16 @@ pub mod test {
     #[test]
     fn test_exit_result_error_codes_present() {
         let driver = build_driver(vec![0], vec![1, 2]);
-        assert_eq!(driver.exit_result(Some(1)).unwrap(), ExitResult::KnownError);
-        assert_eq!(driver.exit_result(Some(2)).unwrap(), ExitResult::KnownError);
         assert_eq!(
-            driver.exit_result(Some(137)).unwrap(),
+            driver.exit_result(&exited(Some(1))).unwrap(),
+            ExitResult::KnownError
+        );
+        assert_eq!(
+            driver.exit_result(&exited(Some(2))).unwrap(),
+            ExitResult::KnownError
+        );
+        assert_eq!(
+            driver.exit_result(&exited(Some(137))).unwrap(),
             ExitResult::UnknownError
         );
     }
@@ -727,7 +799,7 @@ pub mod test {
     #[should_panic(expected = "inspect_exec returned no exit code")]
     fn test_exit_result_success_none_exit_code() {
         let driver = build_driver(vec![], vec![1, 2]);
-        driver.exit_result(None).unwrap();
+        driver.exit_result(&exited(None)).unwrap();
     }
 
     #[test]
