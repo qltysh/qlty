@@ -1,14 +1,26 @@
 # Changelog
 
-## Unreleased
+## v0.682.0 (2026-12-17)
 
-### Fixed
+### New
 
-- Report an error when Biome rejects its config while formatting, such as a `biome.json` with a key Biome doesn't know. `qlty check` and `qlty fmt` treated the failure as success before, so formatting issues were missing. A file Biome can't parse still doesn't fail the format run, and the lint driver reports it (#3115)
+- Use the project's Qlty Cloud analysis config for everyone logged in with `qlty auth login`, without `QLTY_CONNECTED_MODE`, and add a global `--no-cloud-config` flag and `QLTY_NO_CLOUD_CONFIG` variable to use `.qlty/qlty.toml` instead (#3102)
+- Show `qlty auth` and its subcommands in `--help`, and let `qlty auth login --token` without a value prompt for the token or read it from standard input (#3102)
+- Say when the Qlty Cloud config makes `.qlty/qlty.toml` unused after `qlty init`, `qlty config` and `qlty plugins` commands that edit or check it (#3107)
+- Add an `error_messages` plugin driver setting that fails a run when its text appears in the tool's output, whatever the exit code (#3117)
 
 ### Improved
 
-- Plugin drivers can set `error_messages`, text that fails a run when it appears in the tool's output even though the tool exited with a success code (#3115)
+- Use a Qlty Cloud analysis config only when every setting in it is on a safe list, and otherwise warn with the blocked settings and use `.qlty/qlty.toml` (#3113)
+
+### Fixed
+
+- Accept Qlty Cloud API tokens in `qlty auth login --token`, which refused them with "Token is invalid" (#3106)
+- Fail `qlty check` and `qlty fmt` when Biome rejects its config while formatting (#3117)
+- Apply a shared source's config in `qlty coverage publish` from its cached copy when the source can't be fetched (#3121)
+- Put a file exported through `exported_config_paths` in the subdirectory the plugin reads it from, such as `.github/actionlint.yaml` (#3122)
+- Apply `exported_config_paths` for every plugin in a source file, including those defined after a plugin without them (#3119)
+- Update `rustls` and `tar` to fix security vulnerabilities in TLS connections and in extracting downloaded tools (#3110)
 
 ## v0.681.0 (2026-12-14)
 
