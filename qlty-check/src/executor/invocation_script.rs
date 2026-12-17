@@ -303,6 +303,7 @@ mod test {
         plan.plugin_configs = vec![PluginConfigFile {
             path: PathBuf::from("/var/root/.tflint.hcl"),
             contents: String::new(),
+            exported: false,
         }];
 
         let script = compute_prepare_script(&plan, "tflint --init ${config_script}");

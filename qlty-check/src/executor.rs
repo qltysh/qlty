@@ -315,14 +315,18 @@ impl Executor {
         }
 
         let mut exported_config_paths = vec![];
-        for invocation in &self.plan.invocations {
+        for invocation in self.plan.invocations.iter().unique_by(|invocation| {
+            (
+                &invocation.plugin.config_files,
+                &invocation.plugin.exported_config_paths,
+            )
+        }) {
+            let plugin_config_globset =
+                crate::planner::config_files::config_globset(&invocation.plugin.config_files)?;
             for exported_config_path in &invocation.plugin.exported_config_paths {
                 exported_config_paths.push((
                     exported_config_path.clone(),
-                    exported_config_destination(
-                        exported_config_path,
-                        &invocation.plugin.config_files,
-                    )?,
+                    exported_config_destination(exported_config_path, &plugin_config_globset)?,
                 ));
             }
         }

@@ -161,8 +161,8 @@ impl TargetBatcher {
         let workspace_config_path = library.configs_dir();
 
         sorted_configs.sort_by(|a, b| {
-            let a_in_workspace = a.path.parent() == Some(&workspace_config_path);
-            let b_in_workspace = b.path.parent() == Some(&workspace_config_path);
+            let a_in_workspace = is_fallback_config(a, &workspace_config_path);
+            let b_in_workspace = is_fallback_config(b, &workspace_config_path);
 
             match (a_in_workspace, b_in_workspace) {
                 (true, false) => std::cmp::Ordering::Greater, // Workspace configs last
@@ -215,10 +215,7 @@ impl TargetBatcher {
                 driver_target_batches.push(DriverTargetBatch {
                     targets: targets.to_vec(),
                     invocation_directory: None,
-                    config_file: Some(PluginConfigFile {
-                        path: config.path.clone(),
-                        contents: config.contents.clone(),
-                    }),
+                    config_file: Some(config.clone()),
                     edition: None,
                 });
             }
@@ -280,9 +277,9 @@ impl TargetBatcher {
     }
 }
 
-// Helper to determine if a config is in the `.qlty/configs` directory
-fn is_workspace_config(config: &PluginConfigFile, workspace_config_path: &Path) -> bool {
-    config.path.parent() == Some(workspace_config_path)
+// Helper to determine if a config is in the `.qlty/configs` directory or exported from a source
+fn is_fallback_config(config: &PluginConfigFile, workspace_config_path: &Path) -> bool {
+    config.exported || config.path.parent() == Some(workspace_config_path)
 }
 
 // Helper to normalize config path
@@ -291,7 +288,7 @@ pub(crate) fn normalize_config_path(
     workspace_root: &Path,
     workspace_config_path: &Path,
 ) -> PathBuf {
-    if is_workspace_config(config, workspace_config_path) {
+    if is_fallback_config(config, workspace_config_path) {
         workspace_root.join(config.path.file_name().unwrap())
     } else {
         config.path.clone()
@@ -325,6 +322,7 @@ mod test {
         PluginConfigFile {
             path: PathBuf::from(path),
             contents: "".to_string(),
+            exported: false,
         }
     }
 
@@ -532,6 +530,37 @@ mod test {
             .iter()
             .find(|t| t.path == PathBuf::from("file1"))
             .is_some());
+    }
+
+    #[test]
+    fn test_compute_with_exported_config_file_in_subdirectory() {
+        let mut target_batcher = setup_target_batcher(
+            DriverBatchBy::ConfigFile,
+            2,
+            InvocationDirectoryDef::default(),
+        );
+        let exported_config = PluginConfigFile {
+            path: PathBuf::from("/User/test/project_root/.github/config1"),
+            contents: String::new(),
+            exported: true,
+        };
+        target_batcher.plugin_configs = vec![
+            exported_config.clone(),
+            plugin_config_file("/User/test/project_root/sub/config2"),
+        ];
+
+        let targets = vec![target_files("file1"), target_files("sub/file2")];
+        let mut batches = target_batcher.compute(&targets).unwrap();
+        batches.sort_by_key(|batch| batch.targets[0].path.clone());
+
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0].targets[0].path, PathBuf::from("file1"));
+        assert_eq!(batches[0].config_file, Some(exported_config));
+        assert_eq!(batches[1].targets[0].path, PathBuf::from("sub/file2"));
+        assert_eq!(
+            batches[1].config_file,
+            Some(plugin_config_file("/User/test/project_root/sub/config2"))
+        );
     }
 
     fn compute_with_nested_config_only(config_missing: ConfigMissing) -> Vec<DriverTargetBatch> {
