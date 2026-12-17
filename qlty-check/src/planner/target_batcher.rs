@@ -160,16 +160,17 @@ impl TargetBatcher {
         let library = Library::new(&self.workspace_root)?;
         let workspace_config_path = library.configs_dir();
 
-        // Repository configs first, then exported configs, then `.qlty/configs`; deeper paths first.
+        // `.qlty/configs` last, deeper paths first. Exported configs count from the workspace root,
+        // and the stable sort keeps them ahead of repository configs at the same depth.
         sorted_configs.sort_by_key(|config| {
-            let tier = if is_workspace_config(config, &workspace_config_path) {
-                2
-            } else if config.exported {
-                1
-            } else {
-                0
-            };
-            (tier, std::cmp::Reverse(config.path.components().count()))
+            (
+                is_workspace_config(config, &workspace_config_path),
+                std::cmp::Reverse(
+                    normalize_config_path(config, &self.workspace_root, &workspace_config_path)
+                        .components()
+                        .count(),
+                ),
+            )
         });
 
         let mut config_targets_map = HashMap::new();
@@ -545,6 +546,7 @@ mod test {
         target_batcher.plugin_configs = vec![
             plugin_config_file("/User/test/project_root/.qlty/configs/config1"),
             exported_config.clone(),
+            plugin_config_file("/User/test/project_root/config3"),
             plugin_config_file("/User/test/project_root/sub/config2"),
         ];
 
