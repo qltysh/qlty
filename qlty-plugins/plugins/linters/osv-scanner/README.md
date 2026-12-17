@@ -53,7 +53,7 @@ Delete the file and regenerate it with `./gradlew --write-verification-metadata 
 
 **OSV-Scanner no longer reports Go standard library vulnerabilities from `go.mod`.**
 Since 2.4.0, OSV-Scanner doesn't check the Go standard library against the `go` directive in `go.mod`, because that directive sets the minimum Go version, not the one your project builds with.
-To check it again, add `ScanGoModVersion = true` to an `osv-scanner.toml` in the same directory as `go.mod`, or set [`GoVersionOverride`](https://google.github.io/osv-scanner/configuration/#go-version-override) to the Go version you build with.
+To check it again, add `ScanGoModVersion = true` to an `osv-scanner.toml` in the same directory as `go.mod`.
 
 ## Links
 
