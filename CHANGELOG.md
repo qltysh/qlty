@@ -4,7 +4,11 @@
 
 ### Fixed
 
-- Report an error when `biome format` fails, such as on a `biome.json` that Biome rejects. `qlty check` and `qlty fmt` treated the failure as success before, so formatting issues from that run were missing (#3115)
+- Report an error when Biome rejects its config while formatting, such as a `biome.json` with a key Biome doesn't know. `qlty check` and `qlty fmt` treated the failure as success before, so formatting issues were missing. A file Biome can't parse still doesn't fail the format run, and the lint driver reports it (#3115)
+
+### Improved
+
+- Plugin drivers can set `error_messages`, text that fails a run when it appears in the tool's output even though the tool exited with a success code (#3115)
 
 ## v0.681.0 (2026-12-14)
 
