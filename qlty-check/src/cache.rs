@@ -275,6 +275,13 @@ impl InvocationCacheKey {
             &serde_yaml::to_string(&driver.success_codes).unwrap(),
         );
 
+        if !driver.error_messages.is_empty() {
+            digest.add(
+                "plugin.driver.error_messages",
+                &serde_yaml::to_string(&driver.error_messages).unwrap(),
+            );
+        }
+
         digest.add(
             "plugin.driver.cache_results",
             &driver.cache_results.to_string(),

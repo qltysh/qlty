@@ -126,7 +126,7 @@ impl InvocationResult {
                 } else {
                     None
                 },
-                exit_result: match plan.driver.exit_result(exec_result.exit_code) {
+                exit_result: match plan.driver.exit_result(&exec_result) {
                     Ok(ExitResult::Success) => qlty_types::analysis::v1::ExitResult::Success.into(),
                     Ok(ExitResult::NoIssues) => {
                         qlty_types::analysis::v1::ExitResult::NoIssues.into()

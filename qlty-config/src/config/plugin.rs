@@ -72,6 +72,11 @@ pub struct DriverDef {
     #[serde(default)]
     pub error_codes: Vec<i64>,
 
+    /// Text that marks a run as failed when it appears in the tool's stdout or stderr,
+    /// even when the tool exits with one of the success codes.
+    #[serde(default)]
+    pub error_messages: Vec<String>,
+
     #[serde(default)]
     pub cache_results: bool,
 
