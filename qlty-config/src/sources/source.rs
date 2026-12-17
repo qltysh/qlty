@@ -75,8 +75,8 @@ impl Default for Box<dyn SourceFetch> {
 }
 
 pub trait Source: SourceFetch {
-    fn is_cached(&self) -> bool {
-        true
+    fn use_cached(&self) -> Result<()> {
+        Ok(())
     }
 
     fn plugin_tomls(&self) -> Result<Vec<SourceFile>> {

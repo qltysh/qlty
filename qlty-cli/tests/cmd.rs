@@ -282,6 +282,82 @@ fn coverage_tests() {
     setup_and_run_test_cases("tests/cmd/coverage/**/*.toml");
 }
 
+#[cfg(unix)]
+#[test]
+fn coverage_publish_uses_cached_source_when_fetch_fails() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path().join("home");
+    let source = fixture.path().join("source");
+    let project = fixture.path().join("project");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(project.join(".qlty")).unwrap();
+    fs::create_dir_all(project.join("src")).unwrap();
+
+    fs::write(
+        source.join("source.toml"),
+        "config_version = \"0\"\n\n[coverage]\nignores = [\"src/ignored.js\"]\n",
+    )
+    .unwrap();
+    let _source_repository = qlty_test_utilities::git::init(&source);
+
+    fs::write(
+        project.join(".qlty/qlty.toml"),
+        format!(
+            "config_version = \"0\"\n\n[[source]]\nname = \"shared\"\nrepository = \"file://{}\"\nbranch = \"main\"\n",
+            source.display()
+        ),
+    )
+    .unwrap();
+    fs::write(project.join(".gitignore"), ".qlty/sources\n.qlty/logs\n").unwrap();
+    fs::write(project.join("src/kept.js"), "kept();\n").unwrap();
+    fs::write(project.join("src/ignored.js"), "ignored();\n").unwrap();
+    fs::write(
+        project.join("lcov.info"),
+        "SF:src/kept.js\nDA:1,1\nend_of_record\nSF:src/ignored.js\nDA:1,0\nend_of_record\n",
+    )
+    .unwrap();
+    let _project_repository = qlty_test_utilities::git::init(&project);
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_qlty"))
+            .current_dir(&project)
+            .env("HOME", &home)
+            .env("QLTY_TELEMETRY", "off")
+            .env("QLTY_COVERAGE_TOKEN", "123")
+            .env_remove("GITHUB_ACTIONS")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let fetched = run(&["sources", "fetch", "--no-upgrade-check"]);
+    assert!(fetched.status.success(), "{}", command_output(&fetched));
+    fs::remove_dir_all(project.join(".qlty/sources")).unwrap();
+    fs::rename(&source, fixture.path().join("unreachable")).unwrap();
+
+    let published = run(&[
+        "coverage",
+        "publish",
+        "--dry-run",
+        "--no-validate",
+        "--override-commit-sha",
+        "822641a8a442eab5981096a0d734ac180aa40106",
+        "--override-build-id",
+        "123",
+        "--override-branch",
+        "main",
+        "lcov.info",
+    ]);
+
+    assert!(published.status.success(), "{}", command_output(&published));
+    assert!(
+        command_output(&published).contains("1 unique code file path\n"),
+        "{}",
+        command_output(&published)
+    );
+}
+
 #[test]
 fn without_git_tests() {
     setup_and_run_test_cases_without_git("tests/cmd/without_git/**/*.toml");

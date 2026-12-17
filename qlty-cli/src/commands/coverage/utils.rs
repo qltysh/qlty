@@ -74,7 +74,7 @@ fn load_config_for(workspace: &Workspace, skip_source_fetch: bool) -> QltyConfig
         info!("Reading qlty config from {}", path.display());
     }
 
-    match workspace.load_config(skip_source_fetch) {
+    match load_workspace_config(workspace, skip_source_fetch) {
         Ok(config) => config,
         Err(error) => {
             let message = format!("{:#}", error);
@@ -96,6 +96,32 @@ fn load_config_for(workspace: &Workspace, skip_source_fetch: bool) -> QltyConfig
             QltyConfig::default()
         }
     }
+}
+
+fn load_workspace_config(workspace: &Workspace, skip_source_fetch: bool) -> Result<QltyConfig> {
+    if skip_source_fetch {
+        return workspace.load_config(true);
+    }
+
+    if let Err(fetch_error) = workspace.fetch_sources() {
+        if workspace.prepare_sources(true).is_err() {
+            return Err(fetch_error);
+        }
+
+        let message = format!("{:#}", fetch_error);
+        warn!("Failed to fetch sources, using cached sources: {}", message);
+        eprintln!(
+            "{} {}",
+            style("warning:").bold().yellow(),
+            style(format!(
+                "Failed to fetch sources, using cached sources: {}",
+                message
+            ))
+            .yellow()
+        );
+    }
+
+    workspace.config()
 }
 
 pub fn print_initial_messages(quiet: bool) {
