@@ -160,19 +160,16 @@ impl TargetBatcher {
         let library = Library::new(&self.workspace_root)?;
         let workspace_config_path = library.configs_dir();
 
-        sorted_configs.sort_by(|a, b| {
-            let a_in_workspace = is_fallback_config(a, &workspace_config_path);
-            let b_in_workspace = is_fallback_config(b, &workspace_config_path);
-
-            match (a_in_workspace, b_in_workspace) {
-                (true, false) => std::cmp::Ordering::Greater, // Workspace configs last
-                (false, true) => std::cmp::Ordering::Less,
-                _ => b
-                    .path
-                    .components()
-                    .count()
-                    .cmp(&a.path.components().count()), // Deeper paths first
-            }
+        // Repository configs first, then exported configs, then `.qlty/configs`; deeper paths first.
+        sorted_configs.sort_by_key(|config| {
+            let tier = if is_workspace_config(config, &workspace_config_path) {
+                2
+            } else if config.exported {
+                1
+            } else {
+                0
+            };
+            (tier, std::cmp::Reverse(config.path.components().count()))
         });
 
         let mut config_targets_map = HashMap::new();
@@ -277,9 +274,9 @@ impl TargetBatcher {
     }
 }
 
-// Helper to determine if a config is in the `.qlty/configs` directory or exported from a source
-fn is_fallback_config(config: &PluginConfigFile, workspace_config_path: &Path) -> bool {
-    config.exported || config.path.parent() == Some(workspace_config_path)
+// Helper to determine if a config is in the `.qlty/configs` directory
+fn is_workspace_config(config: &PluginConfigFile, workspace_config_path: &Path) -> bool {
+    config.path.parent() == Some(workspace_config_path)
 }
 
 // Helper to normalize config path
@@ -288,7 +285,8 @@ pub(crate) fn normalize_config_path(
     workspace_root: &Path,
     workspace_config_path: &Path,
 ) -> PathBuf {
-    if is_fallback_config(config, workspace_config_path) {
+    // Exported configs apply to the whole workspace, wherever they are linked.
+    if config.exported || is_workspace_config(config, workspace_config_path) {
         workspace_root.join(config.path.file_name().unwrap())
     } else {
         config.path.clone()
@@ -545,6 +543,7 @@ mod test {
             exported: true,
         };
         target_batcher.plugin_configs = vec![
+            plugin_config_file("/User/test/project_root/.qlty/configs/config1"),
             exported_config.clone(),
             plugin_config_file("/User/test/project_root/sub/config2"),
         ];
