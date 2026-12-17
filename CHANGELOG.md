@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased
+## v0.682.0 (2026-12-17)
+
+### New
+
+- Use the project's Qlty Cloud analysis config for everyone logged in with `qlty auth login`, and add a global `--no-cloud-config` flag and `QLTY_NO_CLOUD_CONFIG` variable to use `.qlty/qlty.toml` instead (#3102)
+- Show `qlty auth` in `--help`, and read a piped token with `qlty auth login --token -` (#3102)
 
 ### Improved
 
-- Plugin drivers can set `error_messages`, text that fails a run when it appears in the tool's output even though the tool exited with a success code (#3115)
+- Use a Qlty Cloud config only when every setting in it is on a safe list, and otherwise name the blocked settings and use `.qlty/qlty.toml` (#3113)
+- Say when the Qlty Cloud config makes `.qlty/qlty.toml` unused after commands that edit it, such as `qlty plugins enable` (#3107)
+- Plugin drivers can set `error_messages`, text that fails a run when it appears in the tool's output even though the tool exited with a success code (#3117)
 
 ### Changed
 
@@ -12,8 +19,16 @@
 
 ### Fixed
 
-- Report an error when Biome rejects its config while formatting, such as a `biome.json` with a key Biome doesn't know. `qlty check` and `qlty fmt` treated the failure as success before, so formatting issues were missing. A file Biome can't parse still doesn't fail the format run, and the lint driver reports it (#3115)
+- Report an error when Biome rejects its config while formatting, such as a `biome.json` with a key Biome doesn't know. `qlty check` and `qlty fmt` treated the failure as success before, so formatting issues were missing. A file Biome can't parse still doesn't fail the format run, and the lint driver reports it (#3117)
 - Fix osv-scanner failing with `unknown field "source"` on lockfiles with packages that have Erlang Ecosystem Foundation advisories, such as most Elixir `mix.lock` files and `yarn.lock` or `pnpm-lock.yaml` files that include `phoenix`. osv-scanner 2.3.0 can't read a field that osv.dev now returns, and 2.7.1 can (#3123)
+- Fix `qlty auth login --token` refusing Qlty Cloud API tokens with "Token is invalid"; it now checks the token with Qlty Cloud (#3106)
+- Apply a shared source's config, such as `[coverage] ignores`, in `qlty coverage publish` from the cached copy when the source can't be fetched (#3121)
+- Place an exported config file in the subdirectory the plugin reads it from, such as actionlint's `.github/actionlint.yaml` (#3122)
+- Apply `exported_config_paths` to every plugin in a source, including plugins defined after one without them (#3119)
+
+### Security
+
+- Update `rustls`, `tar`, `ring` and `rand` to patched releases (#3110)
 
 ## v0.681.0 (2026-12-14)
 
