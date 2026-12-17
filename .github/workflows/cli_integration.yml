@@ -1,3 +1,4 @@
+---
 name: Integration Tests (Ruby)
 on:
   workflow_dispatch:
@@ -64,21 +65,21 @@ jobs:
           # debian:trixie-slim
           - "debian@sha256:77ba0164de17b88dd0bf6cdc8f65569e6e5fa6cd256562998b62553134a00ef0"
         include:
+          # - container: debian:bookworm-slim
+          #   package_install: apt-get update && apt-get install -y git curl build-essential
+          # - container: redhat/ubi9
+          #   package_install: yum install -y git gcc make gmp-devel
+          # unsupported:
+          # - container: ubuntu:20.04
+          #   package_install: apt-get update && apt-get install -y git curl build-essential
+          # - container: redhat/ubi8
+          #   package_install: yum install -y git gcc make gmp-devel
           # ubuntu:24.04
           - container: "ubuntu@sha256:cd1dba651b3080c3686ecf4e3c4220f026b521fb76978881737d24f200828b2b"
             package_install: apt-get update && apt-get install -y git curl build-essential
           # debian:trixie-slim
           - container: "debian@sha256:77ba0164de17b88dd0bf6cdc8f65569e6e5fa6cd256562998b62553134a00ef0"
             package_install: apt-get update && apt-get install -y git curl build-essential
-          #- container: debian:bookworm-slim
-          #  package_install: apt-get update && apt-get install -y git curl build-essential
-          #- container: redhat/ubi9
-          #  package_install: yum install -y git gcc make gmp-devel
-          # unsupported:
-          # - container: ubuntu:20.04
-          #   package_install: apt-get update && apt-get install -y git curl build-essential
-          # - container: redhat/ubi8
-          #   package_install: yum install -y git gcc make gmp-devel
     container:
       image: ${{ matrix.container }}
       env:

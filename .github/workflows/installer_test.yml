@@ -1,3 +1,4 @@
+---
 name: Installer Tests
 on:
   workflow_dispatch:

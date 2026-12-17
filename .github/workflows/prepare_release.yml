@@ -1,3 +1,4 @@
+---
 # The Actions policy "Only maintainers run Prepare Release" in this repository's settings limits who can run this to the
 # maintainers team. The policy names this file's path, so renaming the file lifts the limit.
 name: Prepare Release

@@ -1,3 +1,4 @@
+---
 name: Promote a Release
 run-name: Promote ${{ inputs.version || 'the latest release' }} to latest
 on:

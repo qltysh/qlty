@@ -1,3 +1,4 @@
+---
 # qltysh/qlty-action, release_promote.yml and `qlty upgrade --verify-attestations` (qlty-cli/src/attestation.rs)
 # accept a Qlty CLI archive only if it was attested by
 # https://github.com/qltysh/qlty/.github/workflows/build.yml@refs/heads/main. This check lives outside build.yml so it
