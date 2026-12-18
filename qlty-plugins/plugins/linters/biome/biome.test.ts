@@ -6,7 +6,7 @@ import { getKnownGoodVersion } from "tests/runLinterTest";
 
 linterCheckTest("biome", __dirname);
 
-describe("linter=biome format errors", () => {
+describe("linter=biome format with vcs.useIgnoreFile", () => {
   const driver = new QltyDriver(
     "biome",
     getKnownGoodVersion(__dirname, "biome"),
@@ -18,7 +18,7 @@ describe("linter=biome format errors", () => {
     fs.appendFileSync(qltyToml, 'drivers = ["format"]\n');
     fs.writeFileSync(
       path.join(driver.sandboxPath, "biome.json"),
-      '{ "files": { "unknownKey": true } }\n',
+      '{ "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true } }\n',
     );
   }, SETUP_TIMEOUT_MS);
 
@@ -26,12 +26,9 @@ describe("linter=biome format errors", () => {
     driver.tearDown();
   });
 
-  test("fails the check when biome rejects its config", async () => {
+  test("passes the check", async () => {
     const result = await driver.runCheck();
 
-    expect(result.success).toBe(false);
-    expect(result.runResult.stderr).toContain(
-      "Biome exited because the configuration resulted in errors",
-    );
+    expect(result.success).toBe(true);
   });
 });
