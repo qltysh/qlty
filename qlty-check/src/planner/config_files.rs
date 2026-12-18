@@ -133,10 +133,10 @@ pub fn plugin_configs(planner: &Planner) -> Result<HashMap<String, Vec<PluginCon
                 &plugin_config.config_globset,
             )?);
 
-            // Create an empty config file entry for exported config paths.
+            // The cache key digests these contents, so an edit to the source's file busts the cache.
             let config_file = PluginConfigFile {
                 path: exported_path.clone(),
-                contents: String::new(),
+                contents: fs::read_to_string(exported_config_path).unwrap_or_default(),
                 exported: true,
             };
 
@@ -196,6 +196,63 @@ pub fn plugin_configs(planner: &Planner) -> Result<HashMap<String, Vec<PluginCon
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::Settings;
+    use indoc::{formatdoc, indoc};
+    use qlty_types::analysis::v1::ExecutionVerb;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_plugin_configs_reads_exported_config_contents() {
+        let fixture = tempdir().unwrap();
+        let root = fixture.path().join("repo");
+        let shared = fixture.path().join("shared");
+        fs::create_dir_all(root.join(".qlty")).unwrap();
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(
+            shared.join("source.toml"),
+            indoc! {r#"
+                config_version = "0"
+
+                [plugins.definitions.exporter]
+                config_files = ["exported.yml"]
+                exported_config_paths = ["exported.yml"]
+            "#},
+        )
+        .unwrap();
+        fs::write(shared.join("exported.yml"), "rule: true\n").unwrap();
+        fs::write(
+            root.join(".qlty/qlty.toml"),
+            formatdoc! {r#"
+                config_version = "0"
+
+                [[source]]
+                name = "shared"
+                directory = "{}"
+
+                [[plugin]]
+                name = "exporter"
+                version = "1.0.0"
+            "#, shared.display()},
+        )
+        .unwrap();
+        let _repository = qlty_test_utilities::git::init(&root);
+        let settings = Settings {
+            root: root.clone(),
+            ..Default::default()
+        };
+        let planner = Planner::new(ExecutionVerb::Check, &settings).unwrap();
+
+        let configs = plugin_configs(&planner).unwrap();
+
+        assert_eq!(
+            configs["exporter"],
+            vec![PluginConfigFile {
+                path: planner.workspace.root.join("exported.yml"),
+                contents: "rule: true\n".to_string(),
+                exported: true,
+            }]
+        );
+    }
 
     #[test]
     fn test_exported_config_destination_keeps_subdirectory_named_by_config_files() {
