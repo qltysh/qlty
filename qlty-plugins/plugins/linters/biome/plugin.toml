@@ -58,15 +58,15 @@ output_missing = "parse"
 runs_from = { type = "root_or_outermost_config" }
 batch_by = "invocation_directory"
 
-# `biome format --write` exits 1 both when it can't parse a file, after
-# formatting the rest, and when it rejects its config, after formatting nothing.
-# Only the second hides every result, so only its message fails the run.
+# `biome format --write` exits 1 when it rejects its config, but in Qlty's
+# formatter sandbox it also rejects valid configs: Biome before 2.2 reads the
+# symlinked biome.json as a second root config, and `vcs.useIgnoreFile` finds
+# no ignore file. Failing on its config error message would fail those runs.
 # The first matching entry wins, so this one must stay before "<2.4.0".
 [[plugins.definitions.biome.drivers.format.version]]
 version_matcher = "<2.0.0"
 script = "biome format --write ${target}"
 success_codes = [0, 1]
-error_messages = ["Biome exited because the configuration resulted in errors"]
 output = "rewrite"
 batch = true
 cache_results = true
@@ -77,7 +77,6 @@ suggested = "config"
 version_matcher = "<2.4.0"
 script = "biome format --write ${target}"
 success_codes = [0, 1]
-error_messages = ["Biome exited because the configuration resulted in errors"]
 output = "rewrite"
 batch = true
 cache_results = true
@@ -92,7 +91,6 @@ version_matcher = ">=2.4.0"
 config_files = [".biome.json", ".biome.jsonc"]
 script = "biome format --write ${target}"
 success_codes = [0, 1]
-error_messages = ["Biome exited because the configuration resulted in errors"]
 output = "rewrite"
 batch = true
 cache_results = true
