@@ -133,17 +133,34 @@ pub fn plugin_configs(planner: &Planner) -> Result<HashMap<String, Vec<PluginCon
                 &plugin_config.config_globset,
             )?);
 
+            let plugin_configs = configs.entry(active_plugin.name.clone()).or_default();
+
+            // The executor links only the first exported file for each destination.
+            if plugin_configs
+                .iter()
+                .any(|config| config.path == exported_path)
+            {
+                continue;
+            }
+
             // The cache key digests these contents, so an edit to the source's file busts the cache.
-            let config_file = PluginConfigFile {
-                path: exported_path.clone(),
-                contents: fs::read_to_string(exported_config_path).unwrap_or_default(),
-                exported: true,
+            let contents = match fs::read(exported_config_path) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(err) => {
+                    error!(
+                        "Failed to read exported config file from path {:?}: {}",
+                        exported_config_path, err
+                    );
+                    String::new()
+                }
             };
 
-            configs
-                .entry(active_plugin.name.clone())
-                .or_default()
-                .push(config_file);
+            plugin_configs.push(PluginConfigFile {
+                path: exported_path,
+                contents,
+                exported: true,
+            });
         }
 
         plugins_configs.push(plugin_config);
@@ -197,29 +214,38 @@ pub fn plugin_configs(planner: &Planner) -> Result<HashMap<String, Vec<PluginCon
 mod test {
     use super::*;
     use crate::Settings;
-    use indoc::{formatdoc, indoc};
+    use indoc::formatdoc;
+    use itertools::Itertools;
     use qlty_types::analysis::v1::ExecutionVerb;
     use tempfile::tempdir;
 
-    #[test]
-    fn test_plugin_configs_reads_exported_config_contents() {
+    fn exported_plugin_configs(
+        exported_files: &[(&str, &[u8])],
+    ) -> (PathBuf, Vec<PluginConfigFile>) {
         let fixture = tempdir().unwrap();
         let root = fixture.path().join("repo");
         let shared = fixture.path().join("shared");
         fs::create_dir_all(root.join(".qlty")).unwrap();
-        fs::create_dir_all(&shared).unwrap();
+        for (path, contents) in exported_files {
+            let path = shared.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        let exported_config_paths = exported_files
+            .iter()
+            .map(|(path, _)| format!("'{path}'"))
+            .join(", ");
         fs::write(
             shared.join("source.toml"),
-            indoc! {r#"
+            formatdoc! {r#"
                 config_version = "0"
 
                 [plugins.definitions.exporter]
                 config_files = ["exported.yml"]
-                exported_config_paths = ["exported.yml"]
+                exported_config_paths = [{exported_config_paths}]
             "#},
         )
         .unwrap();
-        fs::write(shared.join("exported.yml"), "rule: true\n").unwrap();
         fs::write(
             root.join(".qlty/qlty.toml"),
             formatdoc! {r#"
@@ -237,18 +263,51 @@ mod test {
         .unwrap();
         let _repository = qlty_test_utilities::git::init(&root);
         let settings = Settings {
-            root: root.clone(),
+            root,
             ..Default::default()
         };
         let planner = Planner::new(ExecutionVerb::Check, &settings).unwrap();
 
-        let configs = plugin_configs(&planner).unwrap();
+        let mut configs = plugin_configs(&planner).unwrap();
+        (
+            planner.workspace.root.clone(),
+            configs.remove("exporter").unwrap(),
+        )
+    }
+
+    #[test]
+    fn test_plugin_configs_reads_exported_config_contents() {
+        let (root, configs) = exported_plugin_configs(&[("exported.yml", b"rule: true\n")]);
 
         assert_eq!(
-            configs["exporter"],
+            configs,
             vec![PluginConfigFile {
-                path: planner.workspace.root.join("exported.yml"),
+                path: root.join("exported.yml"),
                 contents: "rule: true\n".to_string(),
+                exported: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn test_plugin_configs_reads_exported_config_that_is_not_utf8() {
+        let (_, configs) = exported_plugin_configs(&[("exported.yml", b"name: caf\xe9\n")]);
+
+        assert_eq!(configs[0].contents, "name: caf\u{FFFD}\n");
+    }
+
+    #[test]
+    fn test_plugin_configs_keeps_first_exported_config_for_a_destination() {
+        let (root, configs) = exported_plugin_configs(&[
+            ("exported.yml", b"first: true\n"),
+            ("subdir/exported.yml", b"second: true\n"),
+        ]);
+
+        assert_eq!(
+            configs,
+            vec![PluginConfigFile {
+                path: root.join("exported.yml"),
+                contents: "first: true\n".to_string(),
                 exported: true,
             }]
         );
