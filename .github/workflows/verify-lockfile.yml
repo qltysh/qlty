@@ -1,4 +1,3 @@
----
 name: Verify actions lockfile
 
 on:

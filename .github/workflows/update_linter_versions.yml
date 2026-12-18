@@ -1,11 +1,9 @@
----
 name: Update linter versions
 
 on:
   workflow_dispatch:
   schedule:
-    # every Tuesday at 12:00
-    - cron: "0 12 * * 2"
+    - cron: "0 12 * * 2" # every Tuesday at 12:00
 
 permissions:
   contents: write
