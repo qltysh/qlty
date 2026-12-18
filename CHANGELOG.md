@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.682.1 (2026-12-18)
+
+### Fixed
+
+- Fix `qlty check` and `qlty fmt` failing with "Error occurred while running biome" on valid Biome configs, such as with Biome 2.0 or 2.1 or `vcs.useIgnoreFile: true`. A `biome.json` that Biome rejects passes silently again (#3131)
+- Refresh cached `qlty check` results when a source's exported config file changes (#3129)
+
 ## v0.682.0 (2026-12-17)
 
 ### New
