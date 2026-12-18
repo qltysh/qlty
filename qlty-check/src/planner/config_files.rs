@@ -227,7 +227,7 @@ mod test {
 
                 [[source]]
                 name = "shared"
-                directory = "{}"
+                directory = '{}'
 
                 [[plugin]]
                 name = "exporter"
