@@ -1,5 +1,5 @@
 use super::{source::SourceFetch, LocalSource, Source, SourceFile};
-use crate::sources::source::configure_proxy_options;
+use crate::sources::source::{configure_proxy_options, configure_server_timeouts};
 use crate::Library;
 use anyhow::{bail, Context, Result};
 use auth_git2::GitAuthenticator;
@@ -327,6 +327,8 @@ impl GitSource {
     }
 
     fn fetch_with_options(&self, origin: &mut Remote, branches: &[&str]) -> Result<()> {
+        configure_server_timeouts();
+
         let config = git2::Config::open_default()
             .map_err(|e| anyhow::anyhow!("Failed to open Git configuration: {e}"))?;
         let authenticator = GitAuthenticator::default();
