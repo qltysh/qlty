@@ -7,6 +7,11 @@
     "jsx": "preserve",
     "sourceMap": true,
     "outDir": "out",
+    // Not yet strict to qlty-source's templates/tsconfig.strict.json, which also
+    // sets noUncheckedIndexedAccess, exactOptionalPropertyTypes,
+    // noImplicitOverride, noPropertyAccessFromIndexSignature, noImplicitReturns,
+    // noFallthroughCasesInSwitch, and allowUnreachableCode and allowUnusedLabels
+    // to false. Copy and extend it once the errors those report are fixed.
     "strict": true,
     "baseUrl": ".",
     "paths": {
@@ -22,5 +27,5 @@
   "ts-node": {
     "require": ["tsconfig-paths/register"]
   },
-  "exclude": ["node_modules"]
+  "exclude": ["node_modules", "**/fixtures/**"]
 }

@@ -15,6 +15,13 @@ include = ["/*.md"]
 resolver = "2"
 members = ["qlty*"]
 
+# Not yet strict to qlty-source's templates/clippy-lints.toml, which adds a
+# [workspace.lints.clippy] table setting dbg_macro, todo, unimplemented and
+# undocumented_unsafe_blocks to "warn", and runs clippy with -D warnings. Copy
+# it here, add `[lints] workspace = true` to each crate, and add -D warnings to
+# the Clippy job in .github/workflows/cli.yml once the findings it reports are
+# fixed.
+
 [workspace.dependencies]
 actix-web = "4.9.0"
 anyhow = { version = "1.0.100", features = ["backtrace"] }
