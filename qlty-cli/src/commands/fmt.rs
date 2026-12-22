@@ -1,3 +1,4 @@
+use crate::telemetry::usage;
 use crate::ui::{ApplyMode, TextFormatter};
 use crate::{Arguments, CommandError, CommandSuccess, Trigger};
 use anyhow::Result;
@@ -98,7 +99,7 @@ impl Fmt {
         let settings = self.build_settings()?;
         let plan = Planner::new(ExecutionVerb::Fmt, &settings)?.compute()?;
         let executor = Executor::new(&plan);
-        let results = executor.install_and_invoke()?;
+        let results = usage::install_and_invoke(&executor)?;
 
         let mut processor = Processor::new(&plan, results);
         let report = processor.compute()?;

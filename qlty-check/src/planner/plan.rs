@@ -36,6 +36,11 @@ pub struct Plan {
     pub fail_level: Option<Level>,
 }
 
+/// Names one version of a tool, as in the results of installing it.
+pub fn tool_label(tool: &dyn Tool) -> String {
+    format!("{}@{}", tool.name(), tool.version().unwrap_or_default())
+}
+
 impl Plan {
     pub fn workspace_entry_paths(&self) -> Vec<PathBuf> {
         self.invocations
@@ -96,12 +101,7 @@ impl Plan {
         // Deduplicate tools by name
         let unique_tools: HashMap<String, Box<dyn Tool>> = all_tools
             .into_iter()
-            .map(|t| {
-                (
-                    format!("{}@{}", t.name(), t.version().unwrap_or_default()),
-                    t,
-                )
-            })
+            .map(|t| (tool_label(t.as_ref()), t))
             .collect();
 
         // Return the tools as a vector of tuples so we can sort them
