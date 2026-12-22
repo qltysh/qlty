@@ -28,6 +28,7 @@ use uuid::Uuid;
 pub mod analytics;
 mod coding_agent;
 mod git;
+mod install_id;
 mod locale;
 mod sanitize;
 pub mod usage;
@@ -157,9 +158,11 @@ impl Telemetry {
         self.background_panic(event)
     }
 
-    fn track(&self, event: &str, properties: serde_json::Value) -> Result<()> {
+    fn track(&self, event: &str, mut properties: serde_json::Value) -> Result<()> {
         trace!("Tracking event (foreground): {}: {:?}", event, properties);
         let message_id = Uuid::new_v4().to_string();
+
+        add_install_id(&mut properties, Library::global_root());
 
         let track = Track {
             user: event_user(None, anonymous_id()?),
@@ -356,6 +359,14 @@ impl Telemetry {
     }
 }
 
+// An event without an ID is still worth sending, so a failure here never stops it.
+fn add_install_id(properties: &mut serde_json::Value, directory: Result<PathBuf>) {
+    match directory.and_then(|directory| install_id::install_id(&directory)) {
+        Ok(id) => properties["Install ID"] = json!(id.to_string()),
+        Err(error) => debug!("Sending the event without an install ID: {:?}", error),
+    }
+}
+
 fn add_usage(properties: &mut serde_json::Value, usage: &Usage) {
     match &usage.init_result {
         Some(InitResult::Created { plugins }) => {
@@ -532,6 +543,26 @@ mod test {
                 }
             ])
         );
+    }
+
+    #[test]
+    fn events_have_the_saved_install_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut properties = json!({});
+
+        add_install_id(&mut properties, Ok(directory.path().to_path_buf()));
+
+        let saved = std::fs::read_to_string(directory.path().join("install_id")).unwrap();
+        assert_eq!(properties, json!({ "Install ID": saved }));
+    }
+
+    #[test]
+    fn events_without_an_install_id_are_still_sent() {
+        let mut properties = json!({ "Subcommand": "check" });
+
+        add_install_id(&mut properties, Err(anyhow::anyhow!("no home directory")));
+
+        assert_eq!(properties, json!({ "Subcommand": "check" }));
     }
 
     #[test]

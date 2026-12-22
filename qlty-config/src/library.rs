@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -29,12 +29,15 @@ pub struct FolderStatus {
 #[allow(unused)]
 impl Library {
     pub fn global_root() -> Result<PathBuf> {
-        let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE"));
-        let home = if cfg!(windows) {
-            home.expect("USERPROFILE or HOME environment variable must be set")
+        Self::global_root_in(env::var("HOME").or_else(|_| env::var("USERPROFILE")))
+    }
+
+    fn global_root_in(home: Result<String, env::VarError>) -> Result<PathBuf> {
+        let home = home.context(if cfg!(windows) {
+            "USERPROFILE or HOME environment variable must be set"
         } else {
-            home.expect("HOME environment variable must be set")
-        };
+            "HOME environment variable must be set"
+        })?;
         Ok(PathBuf::from(home).join(".qlty"))
     }
 
@@ -424,6 +427,11 @@ mod test {
         let link = temp_dir.path().join("link");
 
         (temp_dir, library, target, link)
+    }
+
+    #[test]
+    fn global_root_without_a_home_directory_is_an_error() {
+        assert!(Library::global_root_in(Err(env::VarError::NotPresent)).is_err());
     }
 
     #[test]
