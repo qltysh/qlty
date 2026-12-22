@@ -1,7 +1,7 @@
 use crate::{
-    config::Builder,
+    config::{Builder, ConfigSource},
     sources::{SourceFetch, SourcesList},
-    Library, QltyConfig,
+    Library, QltyConfig, SetupError,
 };
 use anyhow::{bail, Context, Result};
 use git2::Repository;
@@ -112,17 +112,17 @@ impl Workspace {
         let git_repository = Self::closest_git_repository_path(&current);
 
         if git_repository.is_none() {
-            bail!(
+            bail!(SetupError::NotInRepository(format!(
                 "This must be run at the root of a Git repository. Current directory is not within a repository: {}",
                 current.display()
-            );
+            )));
         }
 
         if git_repository.as_ref().unwrap() != &current {
-            bail!(
+            bail!(SetupError::NotAtRepositoryRoot(format!(
                 "This must be run at the root of a Git repository. Current directory is not the repository root: {}",
                 current.display()
-            );
+            )));
         }
 
         Ok(git_repository.unwrap())
@@ -132,13 +132,17 @@ impl Workspace {
         let git_repository = Self::closest_git_repository_path(&current);
 
         if git_repository.is_none() {
-            bail!("This must be run within a Git repository with Qlty set up.");
+            bail!(SetupError::NotInRepository(
+                "This must be run within a Git repository with Qlty set up.".to_string()
+            ));
         } else {
             let git_repository = git_repository.unwrap();
             let workspace = Self::for_root(&git_repository)?;
 
-            if !workspace.config_exists()? && !Builder::has_cloud_config(&workspace) {
-                bail!("Qlty must be set up in this repository. Try: qlty init");
+            if Builder::find_config(&workspace)? == ConfigSource::Missing {
+                bail!(SetupError::NotSetUp(
+                    "Qlty must be set up in this repository. Try: qlty init".to_string()
+                ));
             }
 
             Ok(git_repository)
@@ -150,7 +154,9 @@ impl Workspace {
         let git_repository = Self::closest_git_repository_path(&current);
 
         if git_repository.is_none() {
-            bail!("This must be run within a Git repository.");
+            bail!(SetupError::NotInRepository(
+                "This must be run within a Git repository.".to_string()
+            ));
         }
 
         Ok(git_repository.unwrap())

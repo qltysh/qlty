@@ -18,7 +18,7 @@ pub mod triage;
 pub use self::ignore::{Ignore, ALL_WILDCARD};
 pub use self::overrides::Override;
 use self::smells::Smells;
-pub use builder::Builder;
+pub use builder::{Builder, ConfigSource};
 pub use coverage::Coverage;
 pub use download::{Cpu, DownloadDef, DownloadFileType, OperatingSystem, System, SystemPlatform};
 pub use exclude::Exclude;
@@ -123,7 +123,7 @@ impl QltyConfig {
             if cfg!(debug_assertions) {
                 debug!("qlty v{} is incompatible with the cli_version from qlty.toml ({}). Proceeding because qlty is a debug build.", actual_version, expected_version);
             } else {
-                bail!("qlty v{} is incompatible with the cli_version from qlty.toml ({}). Please update qlty.", actual_version, expected_version);
+                bail!(crate::SetupError::InvalidConfig(format!("qlty v{} is incompatible with the cli_version from qlty.toml ({}). Please update qlty.", actual_version, expected_version)));
             }
         }
 

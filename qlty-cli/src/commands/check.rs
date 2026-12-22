@@ -1,5 +1,6 @@
 use crate::format::SarifFormatter;
 use crate::git_hook;
+use crate::telemetry::usage;
 use crate::ui::ApplyMode;
 use crate::ui::ErrorsFormatter;
 use crate::ui::Steps;
@@ -135,7 +136,7 @@ pub struct Check {
     /// Examples:
     ///   --trigger pre-push                    Run only plugins that run on pre-push
     #[arg(value_enum, long, verbatim_doc_comment, default_value = "manual")]
-    trigger: Trigger,
+    pub trigger: Trigger,
 
     /// Print verbose output
     #[arg(short, long, action = clap::ArgAction::Count)]
@@ -254,6 +255,7 @@ impl Check {
 
             let mut processor = Processor::new(&plan, results);
             let report = processor.compute()?;
+            usage::record_check_pass(report.fixable.len(), self.fix.then_some(report.fixed.len()));
 
             if !report.fixed.is_empty() {
                 if self.verbose >= 1 {
@@ -271,7 +273,6 @@ impl Check {
                     return Err(CommandError::Lint);
                 } else {
                     return Ok(CommandSuccess {
-                        trigger: Some(self.trigger),
                         unformatted_count: if self.no_formatters {
                             None
                         } else {
