@@ -1,6 +1,7 @@
 use super::compute_invocation_script;
 use super::invocation_result::insecure_flag_enabled;
 use super::invocation_result::FileResult;
+use super::plugin_results::SetupFailed;
 use crate::command::ExecResult;
 use crate::parser::actionlint::Actionlint;
 use crate::parser::ast_grep::AstGrep;
@@ -109,8 +110,8 @@ impl From<&DriverDef> for Driver {
 
 impl Driver {
     pub fn run(&self, plan: &InvocationPlan, task: &ProgressTask) -> Result<InvocationResult> {
-        plan.tool.pre_setup(task)?;
-        plan.tool.setup(task)?;
+        plan.tool.pre_setup(task).context(SetupFailed)?;
+        plan.tool.setup(task).context(SetupFailed)?;
         task.set_message(&plan.description());
 
         let cmd_wrapper = Command::new(None, compute_invocation_script(plan)?);

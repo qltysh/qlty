@@ -16,7 +16,7 @@ pub mod tool;
 pub mod ui;
 mod utils;
 
-pub use executor::{Executor, InvocationResult};
+pub use executor::{Executor, InvocationResult, PluginResult};
 pub use patch_builder::PATCH_CONTEXT_LENGTH;
 pub use planner::Planner;
 pub use processor::Processor;

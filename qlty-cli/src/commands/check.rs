@@ -246,7 +246,7 @@ impl Check {
             }
 
             let executor = Executor::new(&plan);
-            let results = executor.install_and_invoke()?;
+            let results = usage::install_and_invoke(&executor)?;
 
             if results.ai_token_rejected {
                 crate::auth::print_ai_fixes_token_rejected();
@@ -302,7 +302,7 @@ impl Check {
             .collect();
         let plan = Planner::new(ExecutionVerb::Fmt, &settings)?.compute()?;
         let executor = Executor::new(&plan);
-        let results = executor.install_and_invoke()?;
+        let results = usage::install_and_invoke(&executor)?;
         let mut processor = Processor::new(&plan, results);
         processor.compute()
     }

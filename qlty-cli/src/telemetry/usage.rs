@@ -1,3 +1,5 @@
+use anyhow::Result;
+use qlty_check::{Executor, PluginResult, Results};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 // Kept outside the command's result, because a command that ends in an error has already
@@ -17,6 +19,7 @@ pub struct Usage {
     pub fixable_count: Option<usize>,
     pub fixed_count: Option<usize>,
     pub fixed_in_earlier_passes: usize,
+    pub plugin_results: Option<Vec<PluginResult>>,
 }
 
 impl Usage {
@@ -26,6 +29,7 @@ impl Usage {
             fixable_count: None,
             fixed_count: None,
             fixed_in_earlier_passes: 0,
+            plugin_results: None,
         }
     }
 
@@ -39,6 +43,24 @@ impl Usage {
         self.fixable_count = Some(fixed_earlier + fixable);
         self.fixed_count = fixed.map(|fixed| fixed_earlier + fixed);
     }
+
+    // One command can run plugins more than once: to check again, or to format. Every run and
+    // failure counts. Issues and cache hits come from a plugin's first pass, because a later
+    // pass finds the same ones again.
+    fn add_plugin_results(&mut self, results: Vec<PluginResult>) {
+        let recorded = self.plugin_results.get_or_insert_default();
+
+        for result in results {
+            match recorded.iter_mut().find(|known| known.name == result.name) {
+                Some(known) => {
+                    known.runs += result.runs;
+                    known.errored += result.errored;
+                    known.setup_failed |= result.setup_failed;
+                }
+                None => recorded.push(result),
+            }
+        }
+    }
 }
 
 pub fn record_init(result: InitResult) {
@@ -49,6 +71,13 @@ pub fn record_init(result: InitResult) {
 /// or not, aren't counted, because some overwrite each other.
 pub fn record_check_pass(fixable: usize, fixed: Option<usize>) {
     usage().add_check_pass(fixable, fixed);
+}
+
+/// Runs the plugins and records what each one did, even when the run ends in an error.
+pub fn install_and_invoke(executor: &Executor) -> Result<Results> {
+    let results = executor.install_and_invoke();
+    usage().add_plugin_results(executor.plugin_results());
+    results
 }
 
 pub fn current() -> Usage {
@@ -89,5 +118,35 @@ mod test {
         usage.add_check_pass(1, None);
 
         assert_eq!((usage.fixable_count, usage.fixed_count), (Some(1), None));
+    }
+
+    #[test]
+    fn keeps_failures_from_later_passes() {
+        let pass = |errored, setup_failed, issues| {
+            vec![PluginResult {
+                name: "eslint".to_string(),
+                runs: 1,
+                errored,
+                issues,
+                setup_failed,
+                cache_hits: 0,
+            }]
+        };
+        let mut usage = Usage::default();
+
+        usage.add_plugin_results(pass(0, false, 4));
+        usage.add_plugin_results(pass(1, true, 3));
+
+        assert_eq!(
+            usage.plugin_results,
+            Some(vec![PluginResult {
+                name: "eslint".to_string(),
+                runs: 2,
+                errored: 1,
+                issues: 4,
+                setup_failed: true,
+                cache_hits: 0,
+            }])
+        );
     }
 }
