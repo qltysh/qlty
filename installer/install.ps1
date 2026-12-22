@@ -306,15 +306,41 @@ function New-Temp-Dir() {
   New-Item -ItemType Directory -Path (Join-Path $parent $name)
 }
 
+function Test-Sends-Usage-Data {
+    return $Env:QLTY_TELEMETRY -notin @("off", "errors")
+}
+
+# The page or plugin the install command came from. Other values are sent as "other",
+# never as they are.
+function Get-Install-Source {
+    if (-not $Env:QLTY_INSTALL_SOURCE) {
+        return $null
+    }
+    if ($Env:QLTY_INSTALL_SOURCE -cin @("docs", "claude-code-page", "claude-code-plugin")) {
+        return $Env:QLTY_INSTALL_SOURCE
+    }
+    return "other"
+}
+
 function Send-Installed-Event {
+    if (-not (Test-Sends-Usage-Data)) {
+        return
+    }
+
+    $properties = @{
+        Target = $target
+        Environment = if ($Env:AWS_EXECUTION_ENV) { $Env:AWS_EXECUTION_ENV } else { "LOCAL" }
+        CI = if ($Env:CI) { $Env:CI } else { "false" }
+        Installer = "install.ps1"
+    }
+    $source = Get-Install-Source
+    if ($source) {
+        $properties["Install Source"] = $source
+    }
+
     $event_payload = @{
         event = "CLI Installed"
-        properties = @{
-            Target = $target
-            Environment = $Env:AWS_EXECUTION_ENV -or "LOCAL"
-            CI = $Env:CI -or "false"
-            Installer = "install.ps1"
-        }
+        properties = $properties
         anonymousId = "ef2de8ab98bd4b85d36e62e7323345b2"
     } | ConvertTo-Json
 

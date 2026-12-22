@@ -188,28 +188,53 @@ tildify() {
 
 success "qlty was installed successfully to $Bold_Green$(tildify "$exe")"
 
-event_payload=$(
-	cat <<EOF
+sends_usage_data() {
+	case "${QLTY_TELEMETRY:-all}" in
+	off | errors) return 1 ;;
+	*) return 0 ;;
+	esac
+}
+
+# The page or plugin the install command came from. Other values are sent as "other",
+# never as they are.
+install_source_property() {
+	case "${QLTY_INSTALL_SOURCE:-}" in
+	'') ;;
+	docs | claude-code-page | claude-code-plugin)
+		printf '"Install Source": "%s",' "$QLTY_INSTALL_SOURCE"
+		;;
+	*) printf '"Install Source": "other",' ;;
+	esac
+}
+
+send_installed_event() {
+	source_property=$(install_source_property)
+	event_payload=$(
+		cat <<EOF
   {
     "event": "CLI Installed",
     "properties": {
       "Target": "$target",
       "Environment": "${AWS_EXECUTION_ENV:-LOCAL}",
       "CI": "${CI:-false}",
+      $source_property
       "Installer": "install.sh"
     },
     "anonymousId": "ef2de8ab98bd4b85d36e62e7323345b2"
   }
 EOF
-)
+	)
 
-if command -v curl >/dev/null 2>&1; then
 	curl --request POST \
 		--url https://cdp.customer.io/v1/track \
 		--header 'Authorization: Basic MTc2YzFjYzYyYTdmN2UzOTczMDI6' \
 		--header 'content-type: application/json' \
 		-d "$event_payload" \
 		>/dev/null 2>&1
+}
+
+if sends_usage_data && command -v curl >/dev/null 2>&1; then
+	send_installed_event || :
 fi
 
 if command -v qlty >/dev/null; then
