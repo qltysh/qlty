@@ -9,6 +9,7 @@ use crate::Trigger;
 use crate::{errors::CommandError, success::CommandSuccess};
 use anyhow::Result;
 use mac_address::get_mac_address;
+use qlty_check::PluginResult;
 use qlty_config::config::Builder;
 use qlty_config::sources::DefaultSource;
 use qlty_config::Library;
@@ -17,7 +18,7 @@ use sentry::integrations::panic::message_from_panic_info;
 use sentry::protocol::map::Entry;
 use sentry_backtrace::current_stacktrace;
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Instant;
 use time::OffsetDateTime;
@@ -374,6 +375,40 @@ fn add_usage(properties: &mut serde_json::Value, usage: &Usage) {
     if let Some(count) = usage.fixed_count {
         properties["Fixed Count"] = json!(count);
     }
+
+    if let Some(results) = &usage.plugin_results {
+        properties["Plugin Results"] = plugin_results_json(results);
+    }
+}
+
+fn plugin_results_json(results: &[PluginResult]) -> serde_json::Value {
+    let built_in = DefaultSource::plugin_names();
+    let mut by_name: BTreeMap<&str, PluginResult> = BTreeMap::new();
+
+    for result in results {
+        let total = by_name
+            .entry(reportable_plugin(&result.name, &built_in))
+            .or_default();
+        total.runs += result.runs;
+        total.errored += result.errored;
+        total.issues += result.issues;
+        total.setup_failed |= result.setup_failed;
+        total.cache_hits += result.cache_hits;
+    }
+
+    by_name
+        .into_iter()
+        .map(|(name, total)| {
+            json!({
+                "name": name,
+                "runs": total.runs,
+                "errored": total.errored,
+                "issues": total.issues,
+                "setup_failed": total.setup_failed,
+                "cache_hits": total.cache_hits,
+            })
+        })
+        .collect()
 }
 
 // A plugin that isn't built into Qlty can have a private name, so those become "custom".
@@ -382,11 +417,16 @@ fn reportable_plugins(names: &[String]) -> BTreeSet<&str> {
 
     names
         .iter()
-        .map(|name| match built_in.contains(name) {
-            true => name.as_str(),
-            false => "custom",
-        })
+        .map(|name| reportable_plugin(name, &built_in))
         .collect()
+}
+
+fn reportable_plugin<'a>(name: &'a str, built_in: &BTreeSet<String>) -> &'a str {
+    if built_in.contains(name) {
+        name
+    } else {
+        "custom"
+    }
 }
 
 fn anonymous_id() -> Result<String> {
@@ -452,6 +492,45 @@ mod test {
         assert_eq!(
             properties,
             json!({ "Init Result": "created", "Init Plugins": ["eslint"] })
+        );
+    }
+
+    #[test]
+    fn plugin_results_combine_custom_plugins() {
+        let result = |name: &str, setup_failed| PluginResult {
+            name: name.to_string(),
+            runs: 2,
+            errored: 1,
+            issues: 3,
+            setup_failed,
+            cache_hits: 4,
+        };
+        let results = [
+            result("acme-internal", true),
+            result("acme-other", false),
+            result("eslint", false),
+        ];
+
+        assert_eq!(
+            plugin_results_json(&results),
+            json!([
+                {
+                    "name": "custom",
+                    "runs": 4,
+                    "errored": 2,
+                    "issues": 6,
+                    "setup_failed": true,
+                    "cache_hits": 8
+                },
+                {
+                    "name": "eslint",
+                    "runs": 2,
+                    "errored": 1,
+                    "issues": 3,
+                    "setup_failed": false,
+                    "cache_hits": 4
+                }
+            ])
         );
     }
 

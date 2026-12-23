@@ -2,6 +2,7 @@ mod driver;
 mod install_error;
 mod invocation_result;
 mod invocation_script;
+mod plugin_results;
 pub mod staging_area;
 
 use self::staging_area::{load_config_file_from_qlty_dir, load_config_file_from_repository};
@@ -23,6 +24,8 @@ pub use invocation_result::{InvocationResult, InvocationStatus};
 use invocation_script::compute_prepare_script;
 pub use invocation_script::{compute_invocation_script, plan_target_list};
 use itertools::Itertools;
+pub use plugin_results::PluginResult;
+use plugin_results::PluginResults;
 use qlty_analysis::utils::fs::path_to_string;
 use qlty_config::config::DriverType;
 use qlty_config::issue_transformer::IssueTransformer;
@@ -35,7 +38,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 use tracing::{debug, error, info, warn};
@@ -59,6 +62,7 @@ pub struct Executor {
     plan: Plan,
     progress: Progress,
     total_issues: Arc<AtomicUsize>,
+    plugin_results: Arc<Mutex<PluginResults>>,
 }
 
 impl Executor {
@@ -68,7 +72,19 @@ impl Executor {
             plan: plan.clone(),
             progress,
             total_issues: Arc::new(AtomicUsize::new(0)),
+            plugin_results: Arc::new(Mutex::new(PluginResults::new(plan))),
         }
+    }
+
+    /// What each plugin did, including in a run that ended in an error.
+    pub fn plugin_results(&self) -> Vec<PluginResult> {
+        self.lock_plugin_results().to_vec()
+    }
+
+    fn lock_plugin_results(&self) -> MutexGuard<'_, PluginResults> {
+        self.plugin_results
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn install_and_invoke(&self) -> Result<Results> {
@@ -88,6 +104,13 @@ impl Executor {
         let mut install_messages = vec![];
         let installation_results =
             Self::install_tools(self.plan.tools(), self.plan.jobs, self.progress.clone());
+
+        for (label, result) in &installation_results {
+            if result.is_err() {
+                self.lock_plugin_results()
+                    .add_failed_install(label, &self.plan.invocations);
+            }
+        }
 
         for installation_result in installation_results {
             let (name, result) = installation_result;
@@ -171,7 +194,11 @@ impl Executor {
             let task = self.progress.task(&label, "Running prepare script...");
             invocation
                 .driver
-                .run_prepare_script(invocation, &script, &task)?;
+                .run_prepare_script(invocation, &script, &task)
+                .inspect_err(|_| {
+                    self.lock_plugin_results()
+                        .add_failed_setup(&invocation.plugin_name)
+                })?;
             task.clear();
         }
 
@@ -433,6 +460,7 @@ impl Executor {
             for fetch in fetches {
                 fetch
                     .download_file_to(&directories)
+                    .inspect_err(|_| self.lock_plugin_results().add_failed_setup(plugin_name))
                     .with_context(|| format!("Failed to fetch file for plugin: {plugin_name}"))?;
 
                 loaded_config_files.push(fetch.path.clone());
@@ -568,6 +596,8 @@ impl Executor {
             self.plan.invocations.len(),
             timer.elapsed().as_secs_f32()
         );
+
+        self.lock_plugin_results().add_runs(&plan_results);
 
         let mut err_count = 0;
 
@@ -814,23 +844,24 @@ fn walk_collect_entries_parallel(builder: &WalkBuilder) -> Vec<DirEntry> {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{tool::command_builder::test::ENV_LOCK, Planner, Settings};
-    use indoc::indoc;
+    use crate::{
+        cache::IssuesCacheKey, tool::command_builder::test::ENV_LOCK, tool::null_tool::NullTool,
+        Planner, Settings,
+    };
+    use crate::{tool::ToolType, ui::ProgressTask};
+    use indoc::{formatdoc, indoc};
+    use qlty_config::config::PluginFetch;
     use qlty_types::analysis::v1::ExecutionVerb;
     use std::fs;
     use tempfile::tempdir_in;
 
     fn executor_with_exported_config(root: &Path) -> Executor {
-        fs::create_dir_all(root.join(".qlty")).unwrap();
         fs::create_dir(root.join("shared")).unwrap();
         fs::write(root.join("shared/config.yml"), "exported config").unwrap();
-        fs::write(root.join("sample.sh"), "echo test\n").unwrap();
-        fs::write(
-            root.join(".qlty/qlty.toml"),
+        let mut plan = executor_with_plugin(
+            root,
+            "cleanup",
             indoc! {r#"
-                config_version = "0"
-
-                [plugins.definitions.cleanup]
                 file_types = ["shell"]
                 config_files = ["config.yml"]
 
@@ -838,10 +869,27 @@ mod test {
                 script = "exit 0"
                 success_codes = [0]
                 output = "pass_fail"
+            "#},
+        )
+        .plan;
+        plan.invocations[0].plugin.exported_config_paths = vec![root.join("shared/config.yml")];
+        Executor::new(&plan)
+    }
+
+    fn executor_with_plugin(root: &Path, name: &str, definition: &str) -> Executor {
+        fs::create_dir_all(root.join(".qlty")).unwrap();
+        fs::write(root.join("sample.sh"), "echo test\n").unwrap();
+        fs::write(
+            root.join(".qlty/qlty.toml"),
+            formatdoc! {r#"
+                config_version = "0"
 
                 [[plugin]]
-                name = "cleanup"
+                name = "{name}"
                 version = "1.0.0"
+
+                [plugins.definitions.{name}]
+                {definition}
             "#},
         )
         .unwrap();
@@ -854,9 +902,8 @@ mod test {
             ..Default::default()
         };
         let mut planner = Planner::new(ExecutionVerb::Check, &settings).unwrap();
-        let mut plan = planner.compute().unwrap();
+        let plan = planner.compute().unwrap();
         assert_eq!(plan.invocations.len(), 1);
-        plan.invocations[0].plugin.exported_config_paths = vec![root.join("shared/config.yml")];
         Executor::new(&plan)
     }
 
@@ -897,6 +944,17 @@ mod test {
                     result.unwrap();
                 }
 
+                assert_eq!(
+                    executor.plugin_results(),
+                    [PluginResult {
+                        name: "cleanup".to_string(),
+                        runs: usize::from(prepare_script == "exit 0"),
+                        errored: usize::from(fail_invocation),
+                        setup_failed: prepare_script == "exit 42",
+                        ..Default::default()
+                    }]
+                );
+
                 if existing_root_config {
                     assert_eq!(
                         fs::read_to_string(root.join("config.yml")).unwrap(),
@@ -925,5 +983,199 @@ mod test {
                 .unwrap();
             }
         }
+    }
+
+    #[test]
+    fn plugin_results_include_failed_installs() {
+        let fixture = tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let executor = executor_with_exported_config(fixture.path());
+        let (label, _) = executor.plan.tools().pop().unwrap();
+
+        executor
+            .lock_plugin_results()
+            .add_failed_install(&label, &executor.plan.invocations);
+
+        assert!(executor.plugin_results()[0].setup_failed);
+    }
+
+    #[test]
+    fn plugin_results_leave_out_failed_installs_of_other_tools() {
+        let fixture = tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let executor = executor_with_exported_config(fixture.path());
+
+        executor
+            .lock_plugin_results()
+            .add_failed_install("other@1.0.0", &executor.plan.invocations);
+
+        assert!(!executor.plugin_results()[0].setup_failed);
+    }
+
+    #[test]
+    fn plugin_results_count_a_failed_pass_fail_check_as_an_issue() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let fixture = tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let executor = executor_with_plugin(
+            fixture.path(),
+            "custom",
+            indoc! {r#"
+                file_types = ["shell"]
+
+                [plugins.definitions.custom.drivers.lint]
+                script = "exit 1"
+                success_codes = [0]
+                output = "pass_fail"
+            "#},
+        );
+
+        executor.install_and_invoke().unwrap();
+
+        assert_eq!(
+            executor.plugin_results(),
+            [PluginResult {
+                name: "custom".to_string(),
+                runs: 1,
+                issues: 1,
+                ..Default::default()
+            }]
+        );
+    }
+
+    #[test]
+    fn plugin_results_count_an_unexpected_exit_code_as_an_error() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let fixture = tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let executor = executor_with_plugin(
+            fixture.path(),
+            "custom",
+            indoc! {r#"
+                file_types = ["shell"]
+
+                [plugins.definitions.custom.drivers.lint]
+                script = "exit 3"
+                success_codes = [0]
+                output = "stdout"
+                output_format = "sarif"
+            "#},
+        );
+
+        executor.install_and_invoke().unwrap();
+
+        assert_eq!(
+            executor.plugin_results(),
+            [PluginResult {
+                name: "custom".to_string(),
+                runs: 1,
+                errored: 1,
+                ..Default::default()
+            }]
+        );
+    }
+
+    #[test]
+    fn plugin_results_include_issues_from_the_cache() {
+        let fixture = tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let mut plan = executor_with_exported_config(fixture.path()).plan;
+        let plugin = plan.invocations.remove(0).plugin;
+        let repository = plan.issue_cache.repository();
+        plan.hits = vec![IssuesCacheHit {
+            plugin_name: "cleanup".to_string(),
+            cache_key: IssuesCacheKey::new(
+                Box::new(NullTool {
+                    plugin_name: "cleanup".to_string(),
+                    plugin: plugin.clone(),
+                    parent_directory: fixture.path().to_path_buf(),
+                }),
+                Arc::new(plugin),
+                "lint".to_string(),
+                Default::default(),
+                Default::default(),
+                fixture.path(),
+                repository,
+            ),
+            issues: vec![Issue::default(), Issue::default()],
+        }];
+
+        assert_eq!(
+            Executor::new(&plan).plugin_results(),
+            [PluginResult {
+                name: "cleanup".to_string(),
+                issues: 2,
+                cache_hits: 1,
+                ..Default::default()
+            }]
+        );
+    }
+
+    #[derive(Debug, Clone)]
+    struct BrokenTool;
+
+    impl Tool for BrokenTool {
+        fn name(&self) -> String {
+            "broken".to_string()
+        }
+
+        fn version(&self) -> Option<String> {
+            Some("1.0.0".to_string())
+        }
+
+        fn tool_type(&self) -> ToolType {
+            ToolType::RuntimePackage
+        }
+
+        fn pre_setup(&self, _task: &ProgressTask) -> Result<()> {
+            bail!("no network")
+        }
+
+        fn version_command(&self) -> Option<String> {
+            None
+        }
+
+        fn clone_box(&self) -> Box<dyn Tool> {
+            Box::new(self.clone())
+        }
+    }
+
+    fn failed_setup() -> [PluginResult; 1] {
+        [PluginResult {
+            name: "cleanup".to_string(),
+            setup_failed: true,
+            ..Default::default()
+        }]
+    }
+
+    #[test]
+    fn plugin_results_after_an_install_fails() {
+        let fixture = tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let mut executor = executor_with_exported_config(fixture.path());
+        executor.plan.invocations[0].tool = Box::new(BrokenTool);
+
+        executor.install_and_invoke().unwrap_err();
+
+        assert_eq!(executor.plugin_results(), failed_setup());
+    }
+
+    #[test]
+    fn plugin_results_after_setup_fails_just_before_a_run() {
+        let fixture = tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let mut executor = executor_with_exported_config(fixture.path());
+        executor.plan.invocations[0].tool = Box::new(BrokenTool);
+
+        executor.run_invocations(&[]).unwrap_err();
+
+        assert_eq!(executor.plugin_results(), failed_setup());
+    }
+
+    #[test]
+    fn plugin_results_after_a_fetch_fails() {
+        let fixture = tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let mut executor = executor_with_exported_config(fixture.path());
+        executor.plan.invocations[0].plugin.fetch = vec![PluginFetch {
+            url: "http://127.0.0.1:1/config.yml".to_string(),
+            path: "fetched.yml".to_string(),
+        }];
+
+        executor.plan_plugins_fetch(&mut vec![]).unwrap_err();
+
+        assert_eq!(executor.plugin_results(), failed_setup());
     }
 }

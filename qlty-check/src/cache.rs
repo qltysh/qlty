@@ -39,7 +39,11 @@ impl IssueCache {
             .clone()
     }
 
-    pub fn read(&self, cache_key: &IssuesCacheKey) -> Result<Option<IssuesCacheHit>> {
+    pub fn read(
+        &self,
+        plugin_name: &str,
+        cache_key: &IssuesCacheKey,
+    ) -> Result<Option<IssuesCacheHit>> {
         trace!(
             "IssueCache read for {}: {:?}",
             cache_key.hexdigest(),
@@ -49,6 +53,7 @@ impl IssueCache {
 
         match result {
             Some(contents) => Ok(Some(IssuesCacheHit {
+                plugin_name: plugin_name.to_string(),
                 cache_key: cache_key.clone(),
                 issues: self.contents_to_issues(&contents),
             })),
@@ -102,6 +107,7 @@ impl IssueCache {
 
 #[derive(Debug, Clone)]
 pub struct IssuesCacheHit {
+    pub plugin_name: String,
     pub cache_key: IssuesCacheKey,
     pub issues: Vec<Issue>,
 }

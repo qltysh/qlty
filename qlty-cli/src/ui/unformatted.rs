@@ -116,7 +116,7 @@ fn apply_fmt(writer: &mut dyn std::io::Write, settings: &Settings) -> Result<boo
 
     let plan = Planner::new(ExecutionVerb::Fmt, &settings)?.compute()?;
     let executor = Executor::new(&plan);
-    let results = executor.install_and_invoke()?;
+    let results = crate::telemetry::usage::install_and_invoke(&executor)?;
 
     let mut processor = Processor::new(&plan, results);
     let report = processor.compute()?;
