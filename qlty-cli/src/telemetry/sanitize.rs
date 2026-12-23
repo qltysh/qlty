@@ -46,6 +46,10 @@ pub fn sanitize_command(command: &str) -> (String, String, String) {
         sanitized_args.push(sanitize_arg(arg));
     }
 
+    // A Git hook can pass thousands of paths. Our analytics service drops an event over 32 KB
+    // without an error, so a run of paths is sent as one.
+    sanitized_args.dedup_by(|next, previous| next == "VALUE" && previous == "VALUE");
+
     (program, subcommand, sanitized_args.join(" "))
 }
 
@@ -224,11 +228,7 @@ mod test {
     fn sanitize_redact() {
         assert_eq!(
             sanitize_command("qlty check foo bar.rb foo/bar"),
-            (
-                "qlty".to_owned(),
-                "check".to_owned(),
-                "VALUE VALUE VALUE".to_owned()
-            )
+            ("qlty".to_owned(), "check".to_owned(), "VALUE".to_owned())
         );
 
         assert_eq!(
@@ -257,7 +257,7 @@ mod test {
             (
                 "qlty".to_owned(),
                 "".to_owned(),
-                "VALUE --reason VALUE VALUE VALUE".to_owned()
+                "VALUE --reason VALUE".to_owned()
             )
         );
     }
@@ -276,5 +276,14 @@ mod test {
                 "-t[REDACTED] VALUE".to_owned()
             )
         );
+    }
+
+    #[test]
+    fn many_paths_are_sent_as_one_value() {
+        let command = format!("qlty check --fix{} --no-progress", " src/a.rs".repeat(5000));
+
+        let (_, _, args) = sanitize_command(&command);
+
+        assert_eq!(args, "--fix VALUE --no-progress");
     }
 }

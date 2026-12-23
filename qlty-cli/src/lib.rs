@@ -57,7 +57,12 @@ pub fn run_command_line() {
 
     let arguments = Arguments::parse();
 
-    let telemetry = Telemetry::new(&command, start_time, repository_path.clone());
+    let telemetry = Telemetry::new(
+        &command,
+        start_time,
+        repository_path.clone(),
+        arguments.trigger(),
+    );
     setup_panic_hook(telemetry.clone());
     if arguments.uses_connected_mode() {
         connected_mode::install();

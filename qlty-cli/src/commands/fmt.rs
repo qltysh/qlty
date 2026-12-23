@@ -63,7 +63,7 @@ pub struct Fmt {
     /// Examples:
     ///   --trigger pre-commit                  Run only formatters that run on pre-commit
     #[arg(value_enum, long, verbatim_doc_comment, default_value = "manual")]
-    trigger: Trigger,
+    pub trigger: Trigger,
 
     /// Print verbose output
     #[arg(short, long, action = clap::ArgAction::Count)]
@@ -116,7 +116,6 @@ impl Fmt {
             Err(CommandError::Lint)
         } else {
             Ok(CommandSuccess {
-                trigger: Some(self.trigger),
                 issues_count: if self.verbose >= 1 && report.formatted.is_empty() {
                     Some(0)
                 } else {
