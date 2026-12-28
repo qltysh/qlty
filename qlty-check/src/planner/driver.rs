@@ -191,7 +191,7 @@ impl DriverPlanner {
             })
             .collect::<Vec<(&WorkspaceEntry, IssuesCacheKey)>>();
         for (target, cache_key) in items.into_iter() {
-            match self.issue_cache.read(&cache_key) {
+            match self.issue_cache.read(&self.plugin_name, &cache_key) {
                 Ok(Some(cache_hit)) => {
                     cache_hits.push(cache_hit);
                 }

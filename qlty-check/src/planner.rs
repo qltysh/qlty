@@ -36,7 +36,7 @@ mod driver;
 mod invocation_directory;
 mod invocation_plan;
 mod level_filter;
-mod plan;
+pub(crate) mod plan;
 mod plugin;
 mod plugin_mode_transformer;
 mod plugin_tab_column_width_transformer;
