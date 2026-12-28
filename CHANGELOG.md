@@ -7,7 +7,7 @@
 - Add `QLTY_INSTALL_SOURCE` to the install scripts to report which page or plugin an install came from (#3136)
 - Report the coding agent, loaded config, `qlty init` result and fixed issue counts in usage telemetry (#3137)
 - Report each plugin's results from `qlty check` and `qlty fmt` in usage telemetry (#3138)
-- Send a random install ID, saved in `~/.qlty/install_id`, with usage telemetry (#3139)
+- Send a random install ID, saved in `~/.qlty/install_id`, with usage telemetry. Set `QLTY_TELEMETRY=off` to turn off all telemetry (#3139)
 - Report whether a command runs in a container, and which CI service runs it, in usage telemetry (#3141)
 
 ### Fixed
