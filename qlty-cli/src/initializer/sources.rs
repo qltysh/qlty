@@ -1,6 +1,9 @@
 use super::{Renderer, Settings};
 use anyhow::{bail, Result};
-use qlty_config::{config::Builder, sources::SourcesList};
+use qlty_config::{
+    config::Builder,
+    sources::{configure_server_timeouts, SourcesList},
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct SourceSpec {
@@ -88,6 +91,7 @@ pub fn sources_list_from_settings(
 
 pub fn fetch_source_ref(repository: String) -> Result<String> {
     let mut remote = git2::Remote::create_detached(repository)?;
+    configure_server_timeouts();
     remote.connect(git2::Direction::Fetch)?;
 
     let mut semvers = vec![];
@@ -130,6 +134,25 @@ mod test {
         let source = SourceSpec::new("name=https://github.com/foo/bar").unwrap();
         assert_eq!(source.name, "name");
         assert_eq!(source.target.unwrap(), "https://github.com/foo/bar");
+    }
+
+    #[test]
+    fn test_fetch_source_ref_sets_git_server_timeouts() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+
+        fetch_source_ref(format!("http://127.0.0.1:{}/source.git", port)).unwrap_err();
+
+        let timeouts = unsafe {
+            (
+                git2::opts::get_server_connect_timeout_in_milliseconds().unwrap(),
+                git2::opts::get_server_timeout_in_milliseconds().unwrap(),
+            )
+        };
+        assert_eq!(timeouts, (30_000, 60_000));
     }
 
     #[test]

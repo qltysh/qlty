@@ -4,7 +4,10 @@ use std::fs;
 use std::{fmt::Debug, sync::Arc};
 use toml_edit::{value, DocumentMut, Item};
 
-use crate::{sources::source::configure_proxy_options, Workspace};
+use crate::{
+    sources::source::{configure_proxy_options, configure_server_timeouts},
+    Workspace,
+};
 
 #[derive(Debug, Default)]
 struct RemoteHeadRetriever;
@@ -22,6 +25,7 @@ impl HeadRetriever for RemoteHeadRetriever {
         configure_proxy_options(&mut proxy_options);
         let callbacks = git2::RemoteCallbacks::new();
 
+        configure_server_timeouts();
         remote.connect_auth(git2::Direction::Fetch, Some(callbacks), Some(proxy_options))?;
 
         for head in remote.list()? {

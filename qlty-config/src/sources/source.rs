@@ -7,8 +7,14 @@ use globset::{Glob, GlobSetBuilder};
 use std::env;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 use toml::Value;
-use tracing::{debug, trace};
+use tracing::{debug, trace, warn};
+
+const GIT_SERVER_CONNECT_TIMEOUT_MS: i32 = 30_000;
+const GIT_SERVER_TIMEOUT_MS: i32 = 60_000;
+
+static GIT_SERVER_TIMEOUTS: Once = Once::new();
 
 const SOURCE_PARSE_ERROR: &str = r#"There was an error reading configuration from one of your declared Sources.
 
@@ -35,6 +41,24 @@ pub fn configure_proxy_options(proxy_options: &mut git2::ProxyOptions) {
     }
 
     proxy_options.auto();
+}
+
+/// libgit2 otherwise waits forever for a Git server that accepts a connection and stops answering.
+pub fn configure_server_timeouts() {
+    GIT_SERVER_TIMEOUTS.call_once(|| {
+        // SAFETY: libgit2 reads these settings only when it opens a connection, and every caller
+        // that opens one runs this first, so the Once orders this write before any read.
+        let result = unsafe {
+            git2::opts::set_server_connect_timeout_in_milliseconds(GIT_SERVER_CONNECT_TIMEOUT_MS)
+                .and_then(|()| {
+                    git2::opts::set_server_timeout_in_milliseconds(GIT_SERVER_TIMEOUT_MS)
+                })
+        };
+
+        if let Err(error) = result {
+            warn!("Failed to set Git server timeouts: {}", error);
+        }
+    });
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

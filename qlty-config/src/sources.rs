@@ -8,6 +8,6 @@ mod sources_list;
 pub use default_source::DefaultSource;
 pub use git_source::{GitSource, GitSourceReference};
 pub use local_source::LocalSource;
-pub use source::{Source, SourceFetch, SourceFile};
+pub use source::{configure_server_timeouts, Source, SourceFetch, SourceFile};
 pub use source_upgrade::SourceUpgrade;
 pub use sources_list::SourcesList;
