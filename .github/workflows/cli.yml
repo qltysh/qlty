@@ -9,12 +9,10 @@ on:
       - "Cargo.*"
       - "rust-toolchain.toml"
       - ".github/workflows/cli.yml"
+  # Runs on every pull request, so the required "Type check, dead code and
+  # tests" check always posts. The changes job skips the Rust jobs when a pull
+  # request doesn't touch the paths above.
   pull_request:
-    paths:
-      - "qlty-*/**"
-      - "Cargo.*"
-      - "rust-toolchain.toml"
-      - ".github/workflows/cli.yml"
 
 permissions:
   actions: write
@@ -25,10 +23,39 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: Detect Rust changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - name: Checkout qlty
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+          # HEAD^1 of a pull request's merge commit is the base branch.
+          fetch-depth: 2
+
+      # The paths match on.push.paths. Pushes and manual runs test everything.
+      - name: Check changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- 'qlty-*' 'Cargo.*' rust-toolchain.toml .github/workflows/cli.yml; then
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
+    needs: changes
     # Prepare Release only opens a release pull request that changes nothing but version numbers and the changelog, from
     # a commit that passed these tests. A commit that anyone else pushes to it does run them.
-    if: ${{ !(github.event_name == 'pull_request' && github.actor == 'qlty-releases[bot]' && startsWith(github.head_ref, 'release-')) }}
+    if: ${{ needs.changes.outputs.rust == 'true' && !(github.event_name == 'pull_request' && github.actor == 'qlty-releases[bot]' && startsWith(github.head_ref, 'release-')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -68,3 +95,104 @@ jobs:
           files: target/lcov.info
           tag: ${{ matrix.os }}
           skip-errors: false
+
+  clippy:
+    name: Clippy
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-clippy
+      cancel-in-progress: true
+
+    steps:
+      - name: Checkout qlty
+        uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1.15.0
+        with:
+          # The default RUSTFLAGS of -D warnings would make clippy's warnings
+          # errors, which is the strict setting in Cargo.toml's comment.
+          rustflags: ""
+          cache: false
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2.8.0
+        with:
+          key: clippy
+
+      # Fails on clippy's deny-level lints, and shows its warnings. The two
+      # allowed lints have findings on main; drop each flag once they're fixed.
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --locked -- -A clippy::panicking_unwrap -A clippy::reversed_empty_ranges
+
+  plugins-typescript:
+    name: Plugins type check and dead code
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-plugins-typescript
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: plugins
+
+    steps:
+      - name: Checkout qlty
+        uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Use Node.js
+        uses: actions/setup-node@v5.0.0
+        with:
+          node-version: 24
+          cache: "npm"
+          cache-dependency-path: plugins/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      # Leaves out the issue types main already has findings for. Drop each
+      # from the list once its findings are fixed, until knip runs with no flags.
+      - name: Find dead code
+        run: npx knip --exclude files,devDependencies,exports,types
+
+  # The required status check. Every Qlty repo gives this job the same name, so
+  # one org ruleset can require it. List every job in this workflow under
+  # `needs`. `always()` keeps this job from being skipped, because GitHub counts
+  # a skipped required check as passing. A skipped job passes here: the Rust
+  # jobs skip on pull requests that don't change Rust, and a job skipped because
+  # another failed is caught by that failure. This workflow has no deploy,
+  # release or publish jobs; those live in other workflows, which `needs` can't
+  # reach.
+  type-check-dead-code-tests:
+    name: Type check, dead code and tests
+    if: ${{ always() }}
+    needs:
+      - changes
+      - test
+      - clippy
+      - plugins-typescript
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check that every job succeeded or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::A job in this workflow finished with: $result"
+              exit 1
+            fi
+          done

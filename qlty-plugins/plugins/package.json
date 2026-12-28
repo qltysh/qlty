@@ -13,6 +13,7 @@
     "fast-glob": "3.3.2",
     "jest": "29.7.0",
     "jest-specific-snapshot": "8.0.0",
+    "knip": "6.57.0",
     "simple-git": "4.0.2",
     "toml": "5.0.1",
     "ts-jest": "29.4.15",
