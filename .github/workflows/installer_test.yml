@@ -122,6 +122,32 @@ jobs:
         run: V="$(~/.qlty/bin/qlty version --no-upgrade-check | cut -d' ' -f2)"; test "$V" = "${{ matrix.version }}"
         shell: sh
 
+  telemetry:
+    name: Telemetry / ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: sh
+            runner: ubuntu-latest
+            command: sh installer/test_telemetry.sh
+          - name: pwsh
+            runner: windows-latest
+            command: pwsh -File installer/test_telemetry.ps1
+          - name: powershell
+            runner: windows-latest
+            command: powershell -File installer/test_telemetry.ps1
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Validate the installed event
+        run: ${{ matrix.command }}
+
   upgrade_windows:
     name: Upgrade / ${{ matrix.shell }}
     runs-on: windows-latest
