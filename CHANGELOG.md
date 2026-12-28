@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.683.0 (2026-12-28)
+
+### New
+
+- Add `QLTY_INSTALL_SOURCE` to the install scripts to report which page or plugin an install came from (#3136)
+- Report the coding agent, loaded config, `qlty init` result and fixed issue counts in usage telemetry (#3137)
+- Report each plugin's results from `qlty check` and `qlty fmt` in usage telemetry (#3138)
+- Send a random install ID, saved in `~/.qlty/install_id`, with usage telemetry. Set `QLTY_TELEMETRY=off` to turn off all telemetry (#3139)
+- Report whether a command runs in a container, and which CI service runs it, in usage telemetry (#3141)
+
+### Fixed
+
+- Send an error category instead of the error message in usage telemetry, and send no command errors with `QLTY_TELEMETRY=errors` (#3137)
+- Honor `QLTY_TELEMETRY` in the `install.sh` and `install.ps1` install scripts (#3136)
+- Finish installing with `install.sh` when its usage event can't be sent (#3136)
+- Report an error instead of crashing when `HOME` is not set (#3139)
+
 ## v0.682.1 (2026-12-18)
 
 ### Fixed
