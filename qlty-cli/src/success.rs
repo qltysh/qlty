@@ -26,7 +26,6 @@ impl From<Trigger> for CheckTrigger {
 
 #[derive(Default, Copy, Clone, Debug)]
 pub struct CommandSuccess {
-    pub trigger: Option<Trigger>,
     pub unformatted_count: Option<usize>,
     pub issues_count: Option<usize>,
     pub security_issues_count: Option<usize>,

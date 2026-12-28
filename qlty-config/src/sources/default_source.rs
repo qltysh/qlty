@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::{source::SourceFetch, Source, SourceFile};
@@ -6,6 +7,19 @@ use qlty_plugins::Plugins;
 
 #[derive(Debug, Clone)]
 pub struct DefaultSource {}
+
+impl DefaultSource {
+    pub fn plugin_names() -> BTreeSet<String> {
+        Plugins::iter()
+            .filter_map(|path| {
+                let directory = path
+                    .strip_prefix("linters/")?
+                    .strip_suffix("/plugin.toml")?;
+                Some(directory.to_string())
+            })
+            .collect()
+    }
+}
 
 impl Source for DefaultSource {
     fn paths(&self) -> Result<Vec<PathBuf>> {
@@ -54,6 +68,18 @@ mod test {
 
     fn default_config() -> QltyConfig {
         Builder::toml_to_config(DefaultSource {}.toml().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn plugin_names_match_the_built_in_definitions() {
+        let defined: BTreeSet<String> = default_config()
+            .plugins
+            .definitions
+            .keys()
+            .cloned()
+            .collect();
+
+        assert_eq!(DefaultSource::plugin_names(), defined);
     }
 
     fn unpinned_downloads(config: &QltyConfig, name: &str, plugin: &PluginDef) -> Vec<String> {

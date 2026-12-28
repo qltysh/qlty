@@ -1,9 +1,9 @@
 use super::exclude::Exclude;
-use super::EnabledPlugin;
+use super::{EnabledPlugin, IssueMode};
 use crate::config::{Match, Set, Triage};
 use crate::env::bool_var;
 use crate::sources::SourcesList;
-use crate::{warn_once, Library, QltyConfig};
+use crate::{warn_once, Library, QltyConfig, SetupError};
 use crate::{workspace::Workspace, TomlMerge};
 use anyhow::{anyhow, bail, Context as _, Result};
 use config::{Config, File, FileFormat};
@@ -50,6 +50,46 @@ impl CloudConfig {
 
 static CLOUD_CONFIG: CloudConfig = CloudConfig::new();
 
+/// Where a project's config came from. The first two names match `configSource` in Qlty
+/// Cloud's analysis metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigSource {
+    QltyCloud,
+    Repository,
+    Missing,
+}
+
+impl ConfigSource {
+    pub fn name(self) -> &'static str {
+        match self {
+            ConfigSource::QltyCloud => "qlty_cloud",
+            ConfigSource::Repository => "repository",
+            ConfigSource::Missing => "none",
+        }
+    }
+
+    fn of(has_cloud_config: bool, has_qlty_toml: bool) -> Self {
+        match (has_cloud_config, has_qlty_toml) {
+            (true, _) => ConfigSource::QltyCloud,
+            (false, true) => ConfigSource::Repository,
+            (false, false) => ConfigSource::Missing,
+        }
+    }
+}
+
+static LOADED_CONFIG_SOURCE: OnceLock<ConfigSource> = OnceLock::new();
+
+static LOADED_PLUGINS: OnceLock<Vec<String>> = OnceLock::new();
+
+fn enabled_plugin_names(config: &QltyConfig) -> Vec<String> {
+    config
+        .plugin
+        .iter()
+        .filter(|plugin| plugin.mode != Some(IssueMode::Disabled))
+        .map(|plugin| plugin.name.clone())
+        .collect()
+}
+
 pub struct Builder;
 
 impl Builder {
@@ -76,10 +116,34 @@ impl Builder {
     }
 
     pub fn full_config_for_workspace(workspace: &Workspace) -> Result<QltyConfig> {
-        Self::full_config(
+        let config = Self::full_config(
             workspace.sources_list()?.toml()?,
             Self::qlty_config_toml(workspace)?,
-        )
+        )?;
+        LOADED_PLUGINS.get_or_init(|| enabled_plugin_names(&config));
+        Ok(config)
+    }
+
+    /// The plugins enabled in the first full config this process loaded, or `None` if it
+    /// loaded none. Never loads a config itself.
+    pub fn loaded_plugins() -> Option<&'static [String]> {
+        LOADED_PLUGINS.get().map(Vec::as_slice)
+    }
+
+    /// Where this process first looked for the project's config and what it found, or `None`
+    /// if it never looked. Never makes a request.
+    pub fn loaded_config_source() -> Option<ConfigSource> {
+        LOADED_CONFIG_SOURCE.get().copied()
+    }
+
+    /// Finds the project's config, and remembers the first answer for `loaded_config_source`.
+    pub fn find_config(workspace: &Workspace) -> Result<ConfigSource> {
+        let source = ConfigSource::of(
+            Self::has_cloud_config(workspace),
+            workspace.config_exists()?,
+        );
+        LOADED_CONFIG_SOURCE.get_or_init(|| source);
+        Ok(source)
     }
 
     pub fn set_cloud_config_loader(
@@ -156,11 +220,10 @@ impl Builder {
         let config_version = value.as_str().expect("config_version is not a string");
 
         if config_version != EXPECTED_CONFIG_VERSION {
-            bail!(
+            bail!(SetupError::InvalidConfig(format!(
                 "Config version mismatch. Expected {}, found {}",
-                EXPECTED_CONFIG_VERSION,
-                config_version
-            );
+                EXPECTED_CONFIG_VERSION, config_version
+            )));
         }
 
         Ok(())
@@ -173,6 +236,7 @@ impl Builder {
     }
 
     fn qlty_config_toml(workspace: &Workspace) -> Result<Value> {
+        Self::find_config(workspace)?;
         Self::qlty_config_toml_with(workspace, &CLOUD_CONFIG)
     }
 
@@ -180,7 +244,9 @@ impl Builder {
         let path = workspace.library().unwrap().qlty_config_path();
         let cloud_config = cloud_config.get(workspace);
         if cloud_config.is_none() && !path.exists() {
-            bail!("No qlty config file found. Try running `qlty init`");
+            bail!(SetupError::NotSetUp(
+                "No qlty config file found. Try running `qlty init`".to_string()
+            ));
         }
         Self::parse_qlty_config_toml(&path, cloud_config)
     }
@@ -198,15 +264,15 @@ impl Builder {
                 FILE_CONFIG_DESCRIPTION,
             ),
         };
-        let toml_value = contents_string
-            .parse::<Value>()
-            .with_context(|| format!("Failed to parse qlty config file at: {name}"))?;
+        let toml_value = contents_string.parse::<Value>().with_context(|| {
+            SetupError::InvalidConfig(format!("Failed to parse qlty config file at: {name}"))
+        })?;
         Self::validate_toml(&name, toml_value.clone()).with_context(|| {
-            format!(
+            SetupError::InvalidConfig(format!(
                 "There was an error reading {description}.\n\n\
                  Please make sure you are using the latest version of the CLI with `qlty upgrade`.\n\n\
                  For more information, please visit: https://docs.qlty.sh/qlty-toml"
-            )
+            ))
         })?;
         Ok(toml_value)
     }
@@ -454,17 +520,21 @@ impl Builder {
 
         for enabled_plugin in &mut config.plugin {
             enabled_plugin.validate().with_context(|| {
-                format!("Configuration error for plugin '{}'", enabled_plugin.name)
+                SetupError::InvalidConfig(format!(
+                    "Configuration error for plugin '{}'",
+                    enabled_plugin.name
+                ))
             })?;
-            let plugin_definition =
-                config
-                    .plugins
-                    .definitions
-                    .get(&enabled_plugin.name)
-                    .ok_or(anyhow!(
+            let plugin_definition = config
+                .plugins
+                .definitions
+                .get(&enabled_plugin.name)
+                .ok_or_else(|| {
+                    SetupError::InvalidConfig(format!(
                         "Plugin definition not found for {}",
                         &enabled_plugin.name
-                    ))?;
+                    ))
+                })?;
 
             if enabled_plugin.version == "latest" {
                 let latest_version = plugin_definition.latest_version.as_ref().ok_or(anyhow!(
@@ -668,6 +738,55 @@ mod test {
         fn drop(&mut self) {
             clear_warnings();
         }
+    }
+
+    #[test]
+    fn config_source_prefers_qlty_cloud() {
+        assert_eq!(ConfigSource::of(true, true), ConfigSource::QltyCloud);
+    }
+
+    #[test]
+    fn config_source_from_the_repository() {
+        assert_eq!(ConfigSource::of(false, true), ConfigSource::Repository);
+    }
+
+    #[test]
+    fn config_source_when_there_is_no_config() {
+        assert_eq!(ConfigSource::of(false, false), ConfigSource::Missing);
+    }
+
+    #[test]
+    fn loading_a_config_records_its_source_and_plugins() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::for_root(dir.path()).unwrap();
+        let config_path = workspace.config_path().unwrap();
+        std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        std::fs::write(config_path, "config_version = \"0\"\n").unwrap();
+
+        workspace.config().unwrap();
+
+        assert!(Builder::loaded_config_source().is_some());
+        assert!(Builder::loaded_plugins().is_some());
+    }
+
+    #[test]
+    fn enabled_plugin_names_leave_out_disabled_plugins() {
+        let config = QltyConfig {
+            plugin: vec![
+                EnabledPlugin {
+                    name: "eslint".to_string(),
+                    ..Default::default()
+                },
+                EnabledPlugin {
+                    name: "rubocop".to_string(),
+                    mode: Some(IssueMode::Disabled),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        assert_eq!(enabled_plugin_names(&config), ["eslint"]);
     }
 
     fn counting_cloud_config(calls: Arc<AtomicUsize>) -> CloudConfig {

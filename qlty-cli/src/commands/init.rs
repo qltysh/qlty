@@ -1,4 +1,5 @@
 use crate::initializer::{Settings, SourceSpec};
+use crate::telemetry::usage::{self, InitResult};
 use crate::{Arguments, CommandError, CommandSuccess};
 use crate::{Initializer, QltyRelease};
 use anyhow::Result;
@@ -70,6 +71,7 @@ impl Init {
                 "{} qlty is already initialized in the current directory.",
                 style("✖").red()
             );
+            usage::record_init(InitResult::AlreadySetUp);
             workspace.fetch_sources()?;
         } else {
             if !self.dry_run {
@@ -98,6 +100,13 @@ impl Init {
                 return CommandSuccess::ok();
             } else {
                 initializer.write()?;
+                usage::record_init(InitResult::Created {
+                    plugins: initializer
+                        .plugins
+                        .iter()
+                        .map(|plugin| plugin.name.clone())
+                        .collect(),
+                });
             }
 
             self.print_check(&format!(

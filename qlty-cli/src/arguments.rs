@@ -1,6 +1,6 @@
 use crate::commands::*;
 use crate::commands::{auth, cache, config, plugins, sources};
-use crate::{CommandError, CommandSuccess};
+use crate::{CommandError, CommandSuccess, Trigger};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use console::style;
@@ -174,6 +174,15 @@ impl Arguments {
         )
     }
 
+    pub fn trigger(&self) -> Option<Trigger> {
+        match &self.command {
+            Some(Commands::Check(check)) => Some(check.trigger),
+            Some(Commands::Fmt(fmt)) => Some(fmt.trigger),
+            Some(Commands::SlopOne(slop_one)) => Some(slop_one.trigger),
+            _ => None,
+        }
+    }
+
     pub fn execute(&self) -> Result<CommandSuccess, CommandError> {
         if self.command.is_none() {
             self.print_default_output();
@@ -311,6 +320,39 @@ mod tests {
         Arguments::try_parse_from(args)
             .unwrap()
             .writes_or_checks_local_config()
+    }
+
+    fn trigger(args: &[&str]) -> Option<Trigger> {
+        Arguments::try_parse_from(args).unwrap().trigger()
+    }
+
+    #[test]
+    fn test_check_trigger() {
+        assert_eq!(
+            trigger(&["qlty", "check", "--trigger", "agent"]),
+            Some(Trigger::Agent)
+        );
+    }
+
+    #[test]
+    fn test_fmt_trigger() {
+        assert_eq!(
+            trigger(&["qlty", "fmt", "--trigger", "pre-commit"]),
+            Some(Trigger::PreCommit)
+        );
+    }
+
+    #[test]
+    fn test_slop_one_trigger() {
+        assert_eq!(
+            trigger(&["qlty", "slop-one", "--trigger", "pre-push"]),
+            Some(Trigger::PrePush)
+        );
+    }
+
+    #[test]
+    fn test_command_without_a_trigger() {
+        assert_eq!(trigger(&["qlty", "init"]), None);
     }
 
     #[test]
