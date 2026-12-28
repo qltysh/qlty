@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 pub mod analytics;
 mod coding_agent;
+mod environment;
 mod git;
 mod install_id;
 mod locale;
@@ -288,7 +289,12 @@ impl Telemetry {
             "Repository": repository_identifier(self.repository_path.clone()),
             "Environment": Self::environment(),
             "CI": std::env::var("CI").is_ok().to_string(),
+            "Container": environment::in_container().to_string(),
         });
+
+        if let Some(service) = environment::ci_service() {
+            properties["CI Service"] = json!(service);
+        }
 
         if let Some(trigger) = self.trigger {
             properties["Trigger"] = json!(format!("{:?}", trigger));
@@ -454,6 +460,16 @@ mod test {
 
     fn telemetry(trigger: Option<Trigger>) -> Telemetry {
         Telemetry::new("qlty check", Instant::now(), None, trigger)
+    }
+
+    #[test]
+    fn events_say_whether_they_come_from_a_container() {
+        let properties = telemetry(None).basic_properties();
+
+        assert_eq!(
+            properties["Container"],
+            environment::in_container().to_string()
+        );
     }
 
     #[test]
